@@ -1,0 +1,65 @@
+name: Legacy portability checks
+on:
+  push:
+    branches: ['ci/run/legacy-portability-*']
+permissions:
+  contents: read
+jobs:
+  scripts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: e40a131ae8d5c93ba758a3379ec5933776479df9
+          fetch-depth: 0
+          submodules: recursive
+          persist-credentials: false
+      - name: Check exact source and shell syntax
+        run: |
+          test "$(git rev-parse HEAD)" = e40a131ae8d5c93ba758a3379ec5933776479df9
+          git diff --check db4bce8e9e30d7d12727332e7c46359da4c27d2e HEAD
+          git diff --name-only db4bce8e9e30d7d12727332e7c46359da4c27d2e HEAD -- '*.sh' | while IFS= read -r path; do bash -n "$path" || exit 1; done
+      - name: Check JDK selection on Linux
+        run: |
+          set -euo pipefail
+          root="$PWD"
+          test -x "$JAVA_HOME_21_X64/bin/javac"
+          JAVA_HOME="$JAVA_HOME_17_X64" SHIZUKU_JDK_SEARCH_DIRS="$JAVA_HOME_21_X64" \
+            JAVA_TOOL_OPTIONS=-Dshizuku.ci=1 bash -eu -o pipefail -c 'source scripts/dev/env.sh; test "$JAVA_HOME" = "$JAVA_HOME_21_X64"; javac -version'
+          JAVA_HOME="$JAVA_HOME_21_X64" SHIZUKU_JDK_SEARCH_DIRS="$RUNNER_TEMP/absent" \
+            bash -eu -o pipefail -c 'source scripts/dev/env.sh; test "$JAVA_HOME" = "$JAVA_HOME_21_X64"'
+      - name: Compare release highlight output for the same tags
+        run: |
+          set -euo pipefail
+          old="$RUNNER_TEMP/original-major-release.sh"
+          new="$PWD/scripts/ci/major_release.sh"
+          git show db4bce8e9e30d7d12727332e7c46359da4c27d2e:scripts/ci/major_release.sh > "$old"
+          mkdir "$RUNNER_TEMP/history"
+          cd "$RUNNER_TEMP/history"
+          git init -q
+          git config user.name CI
+          git config user.email ci@example.invalid
+          touch CHANGELOG.md
+          git add CHANGELOG.md
+          GIT_AUTHOR_DATE=2026-01-01T12:00:00Z GIT_COMMITTER_DATE=2026-01-01T12:00:00Z git commit -qm initial
+          git tag r1
+          printf '%s\n' '### Fixes' '- **Repair startup**' '### Features' '- **Portable build**' > CHANGELOG.md
+          git add CHANGELOG.md
+          GIT_AUTHOR_DATE=2026-01-02T12:00:00Z GIT_COMMITTER_DATE=2026-01-02T12:00:00Z git commit -qm 'feat: portable tools' -m 'Release-Type: major'
+          git tag r2
+          bash "$old" > "$RUNNER_TEMP/before"
+          bash "$new" > "$RUNNER_TEMP/after"
+          grep -Fx r2 "$RUNNER_TEMP/after"
+          grep -F 'Portable build' "$RUNNER_TEMP/after"
+          cmp "$RUNNER_TEMP/before" "$RUNNER_TEMP/after"
+      - name: Run every existing static pre-push check
+        run: SKIP_GRADLE_CHECK=1 bash pre-push-guard/scripts/pre_push_check.sh
+      - name: Check diagnostics with simulated disconnected ADB
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/mockbin"
+          printf '%s\n' '#!/bin/sh' 'test "$1" = devices || exit 2' 'echo "List of devices attached"' > "$RUNNER_TEMP/mockbin/adb"
+          chmod +x "$RUNNER_TEMP/mockbin/adb"
+          if PATH="$RUNNER_TEMP/mockbin:$PATH" bash crash-diagnostics.sh > "$RUNNER_TEMP/output"; then exit 1; fi
+          grep -F 'No ADB device connected' "$RUNNER_TEMP/output"
