@@ -26,7 +26,7 @@ Claude file is the most fleshed-out — start there if your guide is sparse.
 4. **CI is GitHub Actions**, single workflow at `.github/workflows/app.yml`.
    Inspect it before assuming how a build works.
 5. **Use `scripts/dev/*`** for common commands instead of re-deriving from
-   `build.gradle` each session.
+   `build.gradle` each session. See [developer script portability](docs/portability.md) for host shell and JDK 21 requirements.
 
 ## Project quick-ref
 
