@@ -23,3 +23,11 @@ Check that the client requests the expected Shizuku permission and that its inst
 An in-place upgrade preserves eligible application data, but fleet administration still needs local opt-in on the first Plus install. Deployments that already require clean reinstalls on specific devices must retain those exceptions and re-enroll afterward.
 
 Verify the installed manager and running server versions and the updater's source. Test profile application and its result, authenticated headless status/start/stop, the client obtaining access without a per-app prompt, rejection of an unrelated signer, revocation, reboot recovery, and recovery from a locked device. Repeat on each supported Android profile and manager flavour. Capture the results before changing the fleet's distribution selector. Retire the separate source fork once the upstream release and canaries meet these requirements and the rollback artifact has been retained.
+
+## frdminc fleet releases
+
+The maintained fleet source is the [fleet branch of frdminc/ShizukuPlus](https://github.com/frdminc/ShizukuPlus/tree/fleet). Base distribution changes on that branch. Use a separate topic branch based on [thejaustin/ShizukuPlus](https://github.com/thejaustin/ShizukuPlus) for changes proposed upstream. The fork’s `master` follows that upstream and hosts the protected, manually dispatched signing workflow. For each managed release, review its pinned source commit and expected version code before signing, then tag the commit that produced the APK.
+
+[Drop-In r3480](https://github.com/frdminc/ShizukuPlus/releases/tag/13.7.0.r3480) was signed with the TendCF release identity and tested as an in-place upgrade from r2895. The manager package is `moe.shizuku.privileged.api`. Its stable update feed is now `frdminc/ShizukuPlus`. The standard manager has a different package ID and requires its own matching release asset.
+
+Retain [TendCF r2895](https://github.com/frdminc/ShizukuTendCF/releases/tag/13.7.0.r2895) for rollback. Existing r2895 installations check the TendCF release feed, so the old repository and download URLs must remain available.
