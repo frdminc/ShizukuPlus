@@ -1,0 +1,5 @@
+// This project is mounted only for the disposable CI invocation.
+settingsEvaluated { settings ->
+    settings.include ':profile-canary'
+    settings.project(':profile-canary').projectDir = new File(System.getenv('PROFILE_CANARY_PROJECT'))
+}

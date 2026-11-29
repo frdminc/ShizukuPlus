@@ -2,6 +2,10 @@ name: Two-profile release canary
 on:
   push:
     branches: [ci/profile-canary-3480]
+    paths:
+      - 'scripts/profile-canary/prepare.sh'
+      - 'scripts/profile-canary/ui/**'
+      - '.github/workflows/profile-canary.yml'
 permissions:
   contents: read
   actions: read

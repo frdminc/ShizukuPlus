@@ -1,0 +1,32 @@
+name: Build disposable profile fixtures
+on:
+  push:
+    branches: [ci/profile-canary-3480]
+    paths:
+      - 'scripts/profile-canary/client/**'
+      - '.github/workflows/profile-canary-fixtures.yml'
+permissions:
+  contents: read
+jobs:
+  build:
+    if: github.repository == 'frdminc/ShizukuPlus'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+          submodules: recursive
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
+      - run: bash scripts/profile-canary/client/build.sh fixtures
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: profile-clients
+          path: |
+            fixtures/*.apk
+            fixtures/*.sha256
+          if-no-files-found: error
+          retention-days: 3

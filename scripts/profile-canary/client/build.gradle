@@ -1,0 +1,40 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace = 'org.example.profilecanary'
+    defaultConfig {
+        applicationId = 'org.example.profilecanary'
+        versionCode = 1
+        versionName = '1'
+    }
+    flavorDimensions += 'identity'
+    productFlavors {
+        seed {
+            dimension = 'identity'
+            applicationIdSuffix = '.seed'
+            manifestPlaceholders = [clientLabel: 'Canary Seed']
+        }
+        later {
+            dimension = 'identity'
+            applicationIdSuffix = '.later'
+            manifestPlaceholders = [clientLabel: 'Canary Later']
+        }
+        other {
+            dimension = 'identity'
+            applicationIdSuffix = '.other'
+            manifestPlaceholders = [clientLabel: 'Canary Other']
+        }
+    }
+    buildTypes {
+        debug {
+            signingConfig = null
+        }
+    }
+}
+
+dependencies {
+    implementation project(':api')
+    implementation project(':provider')
+}
