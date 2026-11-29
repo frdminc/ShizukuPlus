@@ -17,7 +17,6 @@ adb shell input keyevent KEYCODE_WAKEUP
 adb shell wm dismiss-keyguard
 adb install --user 0 "$apk"
 adb shell cmd package install-existing --user "$profile" "$pkg"
-adb shell am start --user 0 -W -n "$pkg/af.shizuku.manager.LauncherAlias"
 code_path=$(adb shell pm path --user 0 "$pkg" | tr -d '\r' | cut -d: -f2)
 lib="${code_path%/*}/lib/x86_64"
 adb shell "LD_LIBRARY_PATH=$lib $lib/libshizuku.so --apk=$code_path"
@@ -26,7 +25,6 @@ for _ in {1..30}; do
     sleep 1
 done
 adb shell pidof shizuku_plus_server
+adb shell am start --user 0 -n "$pkg/af.shizuku.manager.LauncherAlias"
 adb shell pm list users | tee evidence/users.txt
-adb shell uiautomator dump /data/local/tmp/canary-start.xml
-adb pull /data/local/tmp/canary-start.xml evidence/start.xml
 printf '%s\n' "$profile" > evidence/profile-id

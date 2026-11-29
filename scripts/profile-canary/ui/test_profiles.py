@@ -126,7 +126,7 @@ def open_policy(user):
 
 
 def start_activity(user, component, key, value):
-    result = sh("am", "start", "-W", "--user", user, "-f", "0x10008000", "-n", component, "--es", key, value)
+    result = sh("am", "start", "--user", user, "-f", "0x10008000", "-n", component, "--es", key, value)
     if "Error" in result or "Exception" in result:
         raise RuntimeError(f"Cannot launch {component} for {user}: {result[-700:]}")
 

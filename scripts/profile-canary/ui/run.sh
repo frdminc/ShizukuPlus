@@ -11,5 +11,5 @@ diagnostics() {
         adb pull /data/local/tmp/profile-diagnostic.xml evidence/last-screen.xml || true
 }
 trap diagnostics EXIT
-bash scripts/profile-canary/prepare.sh
+timeout --kill-after=10s 4m bash -x scripts/profile-canary/prepare.sh
 python3 -u scripts/profile-canary/ui/test_profiles.py --profile "$(cat evidence/profile-id)" --fixtures fixtures 2>&1 | tee evidence/results.txt
