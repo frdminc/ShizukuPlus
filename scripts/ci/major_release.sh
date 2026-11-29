@@ -44,7 +44,11 @@ for t in $tags; do
         section=$(git show "${newer}:CHANGELOG.md" 2>/dev/null | awk -v lead="**${lead}" '
           /^### / { sec = $0 }
           index($0, "- " lead) == 1 { print sec; exit }')
-        case "$section" in *[Ff]ix*) echo "1	$lead" ;; *) echo "0	$lead" ;; esac
+        if [[ "$section" == *[Ff]ix* ]]; then
+          printf '1\t%s\n' "$lead"
+        else
+          printf '0\t%s\n' "$lead"
+        fi
       done | sort -s -k1,1 | cut -f2- || true)
       if [ -z "$highlights" ]; then
         highlights=$(git log "$range" --no-merges --pretty=format:'%s' | grep -E '^feat(\([^)]+\))?!?: ' | sed -E 's/^feat(\([^)]+\))?!?: //' || true)
