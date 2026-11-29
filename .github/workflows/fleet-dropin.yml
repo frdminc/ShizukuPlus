@@ -1,0 +1,89 @@
+name: Fleet Drop-In candidate
+on:
+  workflow_dispatch:
+  push:
+    branches: [sync/plus-20261129]
+    paths: [.github/workflows/fleet-dropin.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.repository == 'frdminc/ShizukuPlus'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: db4bce8e9e30d7d12727332e7c46359da4c27d2e
+          fetch-depth: 0
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Build unsigned release for external signing
+        run: |
+          set -euo pipefail
+          # Only replace the signing setup in this pinned runner checkout.
+          test "$(git hash-object signing.gradle)" = eead66bcc70bb75189a5718e5d3ca7a0b493cc8c
+          echo 'android.buildTypes.release.signingConfig = null' > signing.gradle
+          ./gradlew :manager:assembleDropinRelease \
+            -PshizukuReleaseRepository=frdminc/ShizukuPlus \
+            -PshizukuManagedSignerSha256=35bbc3d1a93c2a726df14bcc066bdc791f7f55f21b57d9455da27439c5ff9b6a
+          files=(manager/build/outputs/apk/dropin/release/*-unsigned.apk)
+          test "${#files[@]}" -eq 1
+          cp "${files[0]}" candidate.apk
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: unsigned-fleet-dropin
+          path: candidate.apk
+          retention-days: 3
+          if-no-files-found: error
+
+  sign:
+    needs: build
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && github.repository == 'frdminc/ShizukuPlus'
+    runs-on: ubuntu-latest
+    environment: fleet-release
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: unsigned-fleet-dropin
+      - name: Check package and version before signing
+        run: |
+          set -euo pipefail
+          tools=$(printf '%s\n' "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          echo "BUILD_TOOLS=$tools" >> "$GITHUB_ENV"
+          "$tools/aapt" dump badging candidate.apk > "$RUNNER_TEMP/badging"
+          grep -Eq "^package: name='moe[.]shizuku[.]privileged[.]api' versionCode='3480' " "$RUNNER_TEMP/badging"
+          "$tools/zipalign" -c 4 candidate.apk
+      - name: Sign and verify fleet identity
+        env:
+          KEYSTORE: ${{ secrets.KEYSTORE }}
+          STORE_PASS: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEYSTORE_ALIAS }}
+          KEY_PASS: ${{ secrets.KEYSTORE_ALIAS_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          key=$(mktemp "$RUNNER_TEMP/fleet.XXXXXX")
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$KEYSTORE" | base64 --decode > "$key"
+          unset KEYSTORE
+          "$BUILD_TOOLS/apksigner" sign --ks "$key" --ks-pass env:STORE_PASS \
+            --ks-key-alias "$KEY_ALIAS" --key-pass env:KEY_PASS --out shizuku-dropin.apk candidate.apk
+          unset STORE_PASS KEY_PASS KEY_ALIAS
+          "$BUILD_TOOLS/apksigner" verify --print-certs shizuku-dropin.apk > "$RUNNER_TEMP/certs"
+          signer=$(awk '/certificate SHA-256 digest:/ {print $NF}' "$RUNNER_TEMP/certs")
+          test "$signer" = 18a40a45fb5919eec915049231ea5bbc6bf1ec5d7d7cd1b70409a000091ce431
+          sha256sum shizuku-dropin.apk > shizuku-dropin.apk.sha256
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: verified-fleet-dropin
+          path: |
+            shizuku-dropin.apk
+            shizuku-dropin.apk.sha256
+          retention-days: 7
+          if-no-files-found: error
