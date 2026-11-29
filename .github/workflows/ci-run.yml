@@ -1,0 +1,57 @@
+name: CI run
+
+# Pushed by scripts/github-ci-run to ci/run/<slug>-<sha8>: the target tree plus this overlay.
+# Same checks as app.yml's lint job plus a debug assemble; release signing stays on the Mac.
+on:
+  push:
+    branches: ['ci/run/**']
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          ref: db4bce8e9e30d7d12727332e7c46359da4c27d2e
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Pre-push guard (static checks only, no Gradle)
+        env:
+          SKIP_GRADLE_CHECK: '1'
+        run: bash pre-push-guard/scripts/pre_push_check.sh
+
+      - name: Setup Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Accept SDK licenses
+        run: yes | ${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager --licenses > /dev/null || true
+
+      - name: Android lint and managed Drop-In release build
+        run: ./gradlew --continue :manager:lint :manager:assembleDropinRelease -PshizukuReleaseRepository=frdminc/ShizukuPlus -PshizukuManagedSignerSha256=35bbc3d1a93c2a726df14bcc066bdc791f7f55f21b57d9455da27439c5ff9b6a
+      - name: Save managed build candidate
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: managed-dropin-candidate
+          path: manager/build/outputs/apk/dropin/release/*.apk
+          if-no-files-found: warn
+          retention-days: 3
+      - name: Reports
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reports
+          path: |
+            **/build/reports/**
+            **/build/test-results/**
