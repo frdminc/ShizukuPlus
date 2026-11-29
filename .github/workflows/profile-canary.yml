@@ -25,6 +25,13 @@ jobs:
           run-id: 46286878457
           name: verified-fleet-dropin
           path: candidate
+      - name: Download isolated clients and public fingerprints
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          run-id: 46291190045
+          name: profile-clients
+          path: fixtures
       - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
         with:
           distribution: temurin
@@ -43,7 +50,7 @@ jobs:
           profile: pixel_2
           disable-animations: true
           emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect
-          script: bash scripts/profile-canary/prepare.sh
+          script: bash scripts/profile-canary/ui/run.sh
       - name: Save emulator evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
