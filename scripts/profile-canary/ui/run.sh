@@ -5,9 +5,9 @@ export ANDROID_SERIAL
 [[ $ANDROID_SERIAL =~ ^emulator-[0-9]+$ ]]
 mkdir -p evidence
 diagnostics() {
-    adb logcat -d -s 'ProfileCanary:I' 'AndroidRuntime:E' > evidence/fixture-log.txt || true
+    adb logcat -d -s 'ProfileCanary:I' 'AndroidRuntime:E' 'ShizukuService:I' 'ActivityTaskManager:W' > evidence/fixture-log.txt || true
     adb shell dumpsys activity activities | grep -E 'topResumedActivity|mResumedActivity' > evidence/resumed.txt || true
-    adb shell uiautomator dump /data/local/tmp/profile-diagnostic.xml >/dev/null &&
+    timeout 20s adb shell uiautomator dump /data/local/tmp/profile-diagnostic.xml >/dev/null &&
         adb pull /data/local/tmp/profile-diagnostic.xml evidence/last-screen.xml || true
 }
 trap diagnostics EXIT

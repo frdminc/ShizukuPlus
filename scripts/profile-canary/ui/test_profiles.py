@@ -66,6 +66,9 @@ def wait(condition, description, timeout=36):
             last = ui()
         except (ValueError, ET.ParseError, subprocess.TimeoutExpired):
             continue
+        if any(has("Allow wireless debugging on this network?", "com.android.systemui")(n) for n in last):
+            tap(next(n for n in last if has("Cancel", "com.android.systemui")(n)))
+            continue
         value = condition(last)
         if value:
             return value
@@ -174,7 +177,7 @@ def client(user, kind, mode, expect, deny=False):
     assert actual == expect, f"{user}/{kind} {mode}: expected {expect}, got {actual}"
     if deny:
         tap(seek(has("Deny"), "real manager denial button"))
-        assert wait(observe, f"{pkg} denial callback") == "DENIED", "client did not receive denial"
+        wait(lambda ns: observe(ns) == "DENIED", f"{pkg} denial callback")
 
 
 def install(user, apk):

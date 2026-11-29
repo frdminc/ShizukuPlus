@@ -15,6 +15,8 @@ profile=$(awk '/Success: created user id/ {print $NF}' <<<"$result" | tr -d '\r'
 adb shell am start-user -w "$profile"
 adb shell input keyevent KEYCODE_WAKEUP
 adb shell wm dismiss-keyguard
+# The emulator uses its host ADB transport. Keep wireless pairing out of consent tests.
+adb shell svc wifi disable
 adb install --user 0 "$apk"
 adb shell cmd package install-existing --user "$profile" "$pkg"
 code_path=$(adb shell pm path --user 0 "$pkg" | tr -d '\r' | cut -d: -f2)
