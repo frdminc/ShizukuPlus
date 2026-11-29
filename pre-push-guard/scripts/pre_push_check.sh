@@ -280,7 +280,8 @@ fi
 # 19. Styles with an implicit (dotted-name) parent that is neither defined in the
 # project nor a recognizable library style - aapt2 fails resource linking on these.
 step "Checking implicit style parents resolve"
-STYLE_PARENTS=$(python3 - <<'PYEOF'
+check_style_parents() {
+    python3 - <<'PYEOF'
 import re, glob
 defined, implicit = set(), []
 for f in glob.glob('manager/src/main/res/values*/*.xml') + glob.glob('core/*/src/main/res/values*/*.xml'):
@@ -296,7 +297,8 @@ for f, name in implicit:
     if parent not in defined and not LIB.match(parent) and not LIB.match(name):
         print(f'{f}: "{name}" implicitly inherits undefined style "{parent}"')
 PYEOF
-)
+}
+STYLE_PARENTS=$(check_style_parents)
 if [ ! -z "$STYLE_PARENTS" ]; then
     say "${COLOR_RED}FAIL${COLOR_RESET} (declare the parent style or set an explicit parent=\"\")"
     echo "$STYLE_PARENTS"
@@ -344,7 +346,8 @@ fi
 # have a <string name="foo"> entry in values/strings*.xml. aapt2 only catches this at
 # resource-link time (too late for the pre-push guard unless Gradle runs).
 step "Checking settings XML string references resolve"
-MISSING_STRINGS=$(python3 - <<'PYEOF'
+check_missing_strings() {
+    python3 - <<'PYEOF'
 import re, glob
 strings_xml = ''.join(open(f, encoding='utf-8').read() for f in glob.glob('manager/src/main/res/values/strings*.xml'))
 defined = set(re.findall(r'<string name="([^"]+)"', strings_xml))
@@ -356,7 +359,8 @@ for f in glob.glob('manager/src/main/res/xml/settings_*.xml'):
 for line in sorted(set(missing)):
     print(line)
 PYEOF
-)
+}
+MISSING_STRINGS=$(check_missing_strings)
 if [ ! -z "$MISSING_STRINGS" ]; then
     say "${COLOR_RED}FAIL${COLOR_RESET} (missing string resource references)"
     echo "$MISSING_STRINGS"
@@ -374,7 +378,8 @@ fi
 # generalized to scan every XML file under res/ since the same dangling-reference bug can
 # occur anywhere, not just adaptive-icon XML.
 step "Checking drawable/mipmap references resolve"
-MISSING_ICON_REFS=$(python3 - <<'PYEOF'
+check_missing_icon_refs() {
+    python3 - <<'PYEOF'
 import re, glob, os
 # mipmap and drawable are DISTINCT resource types in Android (R.mipmap vs R.drawable) - a
 # file under drawable/foo.xml does NOT satisfy an @mipmap/foo reference, even though they
@@ -400,7 +405,8 @@ for f in glob.glob('manager/src/main/res/**/*.xml', recursive=True) + glob.glob(
 for line in sorted(set(missing)):
     print(line)
 PYEOF
-)
+}
+MISSING_ICON_REFS=$(check_missing_icon_refs)
 if [ ! -z "$MISSING_ICON_REFS" ]; then
     say "${COLOR_RED}FAIL${COLOR_RESET} (missing drawable/mipmap resource references)"
     echo "$MISSING_ICON_REFS"
@@ -416,7 +422,8 @@ fi
 # as "defined". Unlike drawable/mipmap, color is a single resource type here so there's no
 # cross-type mismatch to guard against, just existence.
 step "Checking color references resolve"
-MISSING_COLOR_REFS=$(python3 - <<'PYEOF'
+check_missing_color_refs() {
+    python3 - <<'PYEOF'
 import re, glob, os
 defined = set()
 for f in glob.glob('manager/src/main/res/values*/colors.xml') + glob.glob('core/*/src/main/res/values*/colors.xml'):
@@ -433,7 +440,8 @@ for f in glob.glob('manager/src/main/res/**/*.xml', recursive=True) + glob.glob(
 for line in sorted(set(missing)):
     print(line)
 PYEOF
-)
+}
+MISSING_COLOR_REFS=$(check_missing_color_refs)
 if [ ! -z "$MISSING_COLOR_REFS" ]; then
     say "${COLOR_RED}FAIL${COLOR_RESET} (missing color resource references)"
     echo "$MISSING_COLOR_REFS"
@@ -450,7 +458,8 @@ fi
 # since we can't enumerate every library-provided style name and a naive check would false-
 # positive on nearly every Material3/Widget/TextAppearance/ShapeAppearance reference.
 step "Checking style references resolve"
-MISSING_STYLE_REFS=$(python3 - <<'PYEOF'
+check_missing_style_refs() {
+    python3 - <<'PYEOF'
 import re, glob
 defined = set()
 for f in glob.glob('manager/src/main/res/values*/*.xml') + glob.glob('core/*/src/main/res/values*/*.xml'):
@@ -466,7 +475,8 @@ for f in glob.glob('manager/src/main/res/**/*.xml', recursive=True) + glob.glob(
 for line in sorted(set(missing)):
     print(line)
 PYEOF
-)
+}
+MISSING_STYLE_REFS=$(check_missing_style_refs)
 if [ ! -z "$MISSING_STYLE_REFS" ]; then
     say "${COLOR_RED}FAIL${COLOR_RESET} (missing style resource references)"
     echo "$MISSING_STYLE_REFS"
