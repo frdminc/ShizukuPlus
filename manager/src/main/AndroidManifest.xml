@@ -3,20 +3,43 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- Best-effort only: runtime-revocable, and code falls back to an inexact wake via
+         canScheduleExactAlarms() if declined/unavailable (see WatchdogAlarmReceiver). -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Normal-protection, auto-granted - declared so HapticFeedbackConstants calls (which
+         don't need this on stock AOSP) actually work on OEM skins whose haptics stack routes
+         through the real vibrator service and enforces it (HyperOS/MIUI - #SHIZUKUPLUS-8E). -->
+    <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission
         android:name="android.permission.PACKAGE_USAGE_STATS"
         tools:ignore="ProtectedPermissions" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <!-- Android 16+ Local Network Protection: on Android 17 (enforced) the mDNS discovery of the
+         wireless-debugging service and the loopback socket ADB pairing/connect use are gated
+         behind these, so without them the service can't be found/started and nothing works (#317).
+         ACCESS_LOCAL_NETWORK / USE_LOOPBACK_INTERFACE are API 36 and this module compiles against
+         SDK 35, but they're plain strings in the manifest and older OSes ignore unknown permissions. -->
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
+    <uses-permission android:name="android.permission.USE_LOOPBACK_INTERFACE" />
+    <uses-permission
+        android:name="android.permission.NEARBY_WIFI_DEVICES"
+        android:usesPermissionFlags="neverForLocation"
+        tools:targetApi="33" />
+    <!-- Runtime-requested only when the user taps "Trust this network" (#518); needed to read the SSID. -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
     <uses-permission android:name="android.permission.DOWNLOAD_WITHOUT_NOTIFICATION" />
 
     <uses-permission
@@ -30,35 +53,62 @@
         android:name="android.hardware.touchscreen"
         android:required="false" />
 
+    <queries>
+        <package android:name="af.shizuku.plus.api" />
+        <package android:name="moe.shizuku.privileged.api" />
+        <provider android:authorities="af.shizuku.plus.api.settings.share" />
+        <provider android:authorities="moe.shizuku.privileged.api.settings.share" />
+    </queries>
+
+    <!-- ${applicationId}-scoped: Plus and Dropin flavors share this manifest but have different
+         applicationIds, and a permission-group name is not allowed to be redeclared by a second
+         package - installing both side by side used to fail with error -126 ("attempting to
+         redeclare permission group... already owned by...") (#316). Unlike the permission below,
+         nothing outside this manifest references the group name by string, so scoping it is safe. -->
+    <!-- Icons Android shows outside the app (permission screens, the Quick Settings tile, the
+         automation plugin) use the Shizuku+ glyph from ic_notification_icon. -->
     <permission-group
-        android:name="af.shizuku.plus.permission-group.API"
-        android:description="@string/permission_group_description"
-        android:icon="@drawable/ic_system_icon"
-        android:label="@string/permission_group_label" />
+        android:name="${applicationId}.permission-group.API"
+        android:description="@string/permission_group_description_plus"
+        android:icon="@drawable/ic_notification_icon"
+        android:label="@string/permission_group_label_plus" />
 
     <permission
         android:name="af.shizuku.plus.permission.MANAGER"
         android:protectionLevel="signature" />
     <uses-permission android:name="af.shizuku.plus.permission.MANAGER" />
 
+    <!-- NOT flavor-scoped: this permission name is baked in as a literal constant in the
+         client-facing api/provider library (ShizukuProvider.PERMISSION) that third-party apps
+         compile against, so it must stay stable across flavors. -->
     <permission
         android:name="af.shizuku.plus.permission.API_V23"
-        android:description="@string/permission_description"
-        android:icon="@drawable/ic_system_icon"
-        android:label="@string/permission_label"
-        android:permissionGroup="af.shizuku.plus.permission-group.API"
+        android:description="@string/permission_description_plus"
+        android:icon="@drawable/ic_notification_icon"
+        android:label="@string/permission_label_plus"
+        android:permissionGroup="${applicationId}.permission-group.API"
         android:protectionLevel="dangerous" />
     
-    <permission
-        android:name="moe.shizuku.manager.permission.API_V23"
-        tools:node="remove" />
-    
+    <!-- moe.shizuku.manager.permission.API_V23 is the permission every stock Shizuku-API client is
+         hardcoded to (ShizukuProvider.PERMISSION); the server OS-grants it on authorize
+         (updateFlagsForUid -> grantRuntimePermission), which silently fails unless some installed
+         package DEFINES it. Its DEFINITION is flavor-scoped because the flavors have opposite
+         constraints:
+           - shizukuplus (af.shizuku.plus.api) can be installed BESIDE stock Shizuku, which owns this
+             permission, so defining it here would fail install with -126 duplicate-permission (#316).
+             src/shizukuplus/AndroidManifest.xml removes it; the separate Compat Hub (mutually
+             exclusive with stock) is the definer for the Plus flavor.
+           - dropin (moe.shizuku.privileged.api) IS the stock package-name replacement and is mutually
+             exclusive with stock, so src/dropin/AndroidManifest.xml DEFINES it natively (dropin
+             cannot host the Compat Hub — identical package name).
+         The manager itself uses the permission in both flavors: -->
     <uses-permission android:name="moe.shizuku.manager.permission.API_V23" />
 
     <application
         android:name=".ShizukuApplication"
         android:allowBackup="true"
         android:autoRevokePermissions="allowed"
+        android:backupAgent=".ShizukuBackupAgent"
         android:banner="@drawable/ic_launcher"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:directBootAware="true"
@@ -73,11 +123,20 @@
         tools:remove="android:appComponentFactory"
         tools:targetApi="33">
 
+        <!-- Samsung DeX: keep the process alive across a mobile<->DeX mode switch instead of
+             being killed and cold-started, same motivation as WatchdogAlarmReceiver - both tags
+             are the officially documented pair for pre-3.0 vs Dual Mode DeX (developer.samsung.
+             com/samsung-dex/modify-optimizing.html); each is a no-op on the DeX version it
+             doesn't apply to, so both are safe to declare together. -->
+        <meta-data android:name="com.samsung.android.keepalive.density" android:value="true" />
+        <meta-data android:name="com.samsung.android.multidisplay.keep_process_alive" android:value="true" />
+
         <meta-data android:name="io.sentry.dsn" android:value="${sentryDsn}" />
         <meta-data android:name="io.sentry.auto-init" android:value="false" />
-        <meta-data android:name="io.sentry.traces-sample-rate" android:value="0.2" />
-        <meta-data android:name="io.sentry.attach-screenshot" android:value="true" />
-        <meta-data android:name="io.sentry.attach-view-hierarchy" android:value="true" />
+        <!-- Matches the manual init in ShizukuApplication: no tracing, no screenshots. -->
+        <meta-data android:name="io.sentry.traces-sample-rate" android:value="0.0" />
+        <meta-data android:name="io.sentry.attach-screenshot" android:value="false" />
+        <meta-data android:name="io.sentry.attach-view-hierarchy" android:value="false" />
 
         <!-- Main launcher activity -->
         <activity
@@ -91,7 +150,95 @@
             android:name=".LauncherAlias"
             android:targetActivity=".MainActivity"
             android:enabled="true"
-            android:exported="true">
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher"
+            android:roundIcon="@mipmap/ic_launcher_round"
+            android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
+        </activity-alias>
+
+        <activity-alias
+            android:name=".LauncherAliasClassic"
+            android:targetActivity=".MainActivity"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_classic"
+            android:roundIcon="@mipmap/ic_launcher_classic"
+            android:label="@string/app_name_classic">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
+        </activity-alias>
+
+        <activity-alias
+            android:name=".LauncherAliasSystem"
+            android:targetActivity=".MainActivity"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_system"
+            android:roundIcon="@mipmap/ic_launcher_system"
+            android:label="@string/app_name_system">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
+        </activity-alias>
+
+        <activity-alias
+            android:name=".LauncherAliasTools"
+            android:targetActivity=".MainActivity"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_tools"
+            android:roundIcon="@mipmap/ic_launcher_tools"
+            android:label="@string/app_name_tools">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
+        </activity-alias>
+
+        <activity-alias
+            android:name=".LauncherAliasFiles"
+            android:targetActivity=".MainActivity"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_files"
+            android:roundIcon="@mipmap/ic_launcher_files"
+            android:label="@string/app_name_files">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
+        </activity-alias>
+
+        <activity-alias
+            android:name=".LauncherAliasNotes"
+            android:targetActivity=".MainActivity"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_notes"
+            android:roundIcon="@mipmap/ic_launcher_notes"
+            android:label="@string/app_name_notes">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -146,6 +293,11 @@
             android:name=".home.SystemHubActivity"
             android:theme="@style/Theme"
             android:exported="false" />
+        <activity
+            android:name=".devicecontrol.DeviceControlActivity"
+            android:theme="@style/Theme"
+            android:exported="false"
+            android:label="@string/home_device_control_title" />
             
         <activity
             android:name=".activitylog.ActivityLogActivity"
@@ -154,14 +306,35 @@
             android:label="@string/settings_activity_log" />
 
         <activity
+            android:name=".scripting.ScriptingActivity"
+            android:theme="@style/Theme"
+            android:exported="false"
+            android:label="@string/scripting_title" />
+
+        <activity
             android:name=".management.ApplicationManagementActivity"
             android:exported="false"
             android:label="@string/home_app_management_title" />
 
         <activity
+            android:name=".backup.AppBackupActivity"
+            android:exported="false"
+            android:label="@string/home_backup_title" />
+
+        <activity
+            android:name=".permissionmanager.PermissionManagerActivity"
+            android:theme="@style/Theme"
+            android:exported="false"
+            android:label="@string/home_permission_manager_title" />
+
+        <activity
             android:name=".settings.RootCompatibilityActivity"
             android:exported="false"
             android:label="@string/su_bridge_title" />
+        <activity
+            android:name=".automation.AppProfilesActivity"
+            android:exported="false"
+            android:label="@string/app_profiles_title" />
         <activity
             android:name=".settings.ServiceDoctorActivity"
             android:theme="@style/Theme"
@@ -171,10 +344,18 @@
             android:name=".shell.ShellTutorialActivity"
             android:exported="false"
             android:label="@string/home_terminal_title" />
+        <!-- Not exported: its extras (port, root, user gesture) are trusted. Other apps start the
+             service through ExternalStartActivity, which passes none of theirs. -->
         <activity
             android:name=".starter.StarterActivity"
+            android:exported="false"
+            android:label="@string/starter" />
+        <activity
+            android:name=".starter.ExternalStartActivity"
             android:exported="true"
-            android:label="@string/starter">
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.NoDisplay">
             <intent-filter>
                 <action android:name="af.shizuku.manager.action.START_SERVICE" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -187,7 +368,28 @@
             android:excludeFromRecents="true"
             android:launchMode="singleTask"
             android:exported="false" />
+        <activity
+            android:name=".service.TileOptionsActivity"
+            android:theme="@style/Theme.App.DialogHost"
+            android:taskAffinity=""
+            android:excludeFromRecents="true"
+            android:exported="false" />
         
+        <!-- Dhizuku-API 2.5+ clients start <owner>.action.REQUEST_DHIZUKU_PERMISSION (package-scoped)
+             when Shizuku+ is device owner. No permission attribute: any client app must be able to
+             start it. Denies silently unless Dhizuku Mode is on. -->
+        <activity
+            android:name=".authorization.DhizukuRequestPermissionActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:theme="@style/GrantPermissions">
+            <intent-filter>
+                <action android:name="${applicationId}.action.REQUEST_DHIZUKU_PERMISSION" />
+
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
         <activity
             android:name=".authorization.RequestPermissionActivity"
             android:directBootAware="true"
@@ -227,11 +429,34 @@
             </intent-filter>
         </activity>
 
-        <!-- WorkManager's SystemForegroundService needs a declared foreground service type on Android 14+ -->
+        <!-- #429: lets AppCompatDelegate.setApplicationLocales() auto-persist the
+             per-app language pre-API 33 (AppLocalesStorageHelper) and syncs the
+             Android 13+ system Settings > App Info > Language picker. Never
+             started directly; disabled by default per AppCompat's own docs. -->
+        <service
+            android:name="androidx.appcompat.app.AppLocalesMetadataHolderService"
+            android:enabled="false"
+            android:exported="false">
+            <meta-data
+                android:name="autoStoreLocales"
+                android:value="true" />
+        </service>
+
+        <!-- WorkManager's SystemForegroundService needs a declared foreground service type on Android 14+,
+             covering every type a worker's ForegroundInfo asks for (else InvalidForegroundServiceTypeException).
+             shortService: WatchdogWorker's brief heal. specialUse: AdbStartWorker while the device is locked,
+             which waits for the unlock and then for the adbd authorization dialog; shortService is stopped
+             after about 3 minutes. -->
         <service
             android:name="androidx.work.impl.foreground.SystemForegroundService"
-            android:foregroundServiceType="shortService"
-            tools:node="merge" />
+            android:foregroundServiceType="shortService|specialUse"
+            tools:node="merge">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Starts this app's API service over the device's own ADB after boot: waits for the
+                    device to be unlocked and for the user to answer the USB debugging authorization dialog,
+                    which can take several minutes." />
+        </service>
 
         <service
             android:name=".service.WatchdogService"
@@ -244,7 +469,7 @@
                     This prevents the other apps from functioning properly.
                     The watchdog service would ensure the API is always available for the apps to use.
                     The watchdog service uses minimal resources and battery. There is no constant polling; it only reacts when the API service stops unexpectedly.
-                    The watchdog service is opt-in and toggleable via settings, so users can choose to disable it at any time if not desired." />
+                    The watchdog service is on by default for new installs from the first time the API service is started (an update keeps the previous setting), and toggleable via settings, so users can choose to disable it at any time if not desired." />
         </service>
 
         <receiver
@@ -263,7 +488,7 @@
         <service
             android:name=".service.ShizukuTileService"
             android:exported="true"
-            android:icon="@drawable/ic_server_ok_24"
+            android:icon="@drawable/ic_notification_icon"
             android:label="@string/app_name"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter>
@@ -272,6 +497,9 @@
             <meta-data
                 android:name="android.service.quicksettings.ACTIVE_TILE"
                 android:value="true" />
+            <meta-data
+                android:name="android.service.quicksettings.SETTINGS_ACTIVITY"
+                android:value="af.shizuku.manager.service.TileOptionsActivity" />
         </service>
 
         <service
@@ -285,9 +513,7 @@
             android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Displays a persistent status notification while the Shizuku bridge is active.
-                    The service monitors the Shizuku binder state and shows or hides the notification accordingly.
-                    It runs silently in the background when Shizuku is not active." />
+                android:value="Legacy entry point that stops as soon as it starts; live status is shown in the Watchdog's notification." />
         </service>
 
         <receiver
@@ -311,10 +537,16 @@
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.USER_PRESENT" />
                 <action android:name="android.intent.action.QUICKBOOT_POWERON" />
                 <action android:name="com.htc.intent.action.QUICKBOOT_POWERON" />
             </intent-filter>
         </receiver>
+
+        <receiver
+            android:name=".receiver.WatchdogAlarmReceiver"
+            android:enabled="true"
+            android:exported="false" />
 
         <receiver
             android:name=".receiver.ManualStartReceiver"
@@ -326,6 +558,14 @@
         </receiver>
 
         <receiver
+            android:name=".receiver.TcpGuardReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".receiver.IssueDismissReceiver"
+            android:exported="false" />
+
+        <receiver
             android:name=".receiver.ManualStopReceiver"
             android:enabled="true"
             android:exported="true">
@@ -334,9 +574,25 @@
             </intent-filter>
         </receiver>
 
-        <receiver android:name=".receiver.NotifAttemptReceiver" />
-        <receiver android:name=".receiver.NotifCancelReceiver" />
-        <receiver android:name=".receiver.NotifRestoreReceiver" />
+        <!-- An empty affinity gives it a task of its own, so finishing it returns to whatever
+             was in front rather than bringing the manager's task forward. -->
+        <activity
+            android:name=".receiver.NotifAttemptActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.NoDisplay" />
+
+        <receiver
+            android:name=".receiver.NotifAttemptReceiver"
+            android:exported="false" />
+        <receiver
+            android:name=".receiver.NotifCancelReceiver"
+            android:exported="false" />
+        <receiver
+            android:name=".receiver.NotifRestoreReceiver"
+            android:exported="false" />
 
         <!-- WorkManager is initialized manually via Configuration.Provider in ShizukuApplication.
              Removing WorkManagerInitializer here prevents the "already initialized" crash (#126). -->
@@ -351,9 +607,17 @@
                 tools:node="remove" />
         </provider>
 
+        <!-- Authority is ${applicationId}.shizuku ONLY here. A content-provider authority is
+             device-unique, so the coexist-with-stock Plus flavor (af.shizuku.plus.api) must NOT claim
+             the stock authority moe.shizuku.privileged.api — doing so makes it fail to install
+             (INSTALL_FAILED_CONFLICTING_PROVIDER, surfaced as "App not installed") whenever stock
+             Shizuku, the Drop-In, or an old moe.shizuku.privileged.api Shizuku+ is present. The Drop-In
+             flavor re-adds the stock authority in src/dropin/AndroidManifest.xml (it IS that package,
+             so it's collision-safe); stock-client compat for the Plus flavor comes from the separate
+             Compat Hub. -->
         <provider
             android:name=".ShizukuManagerProvider"
-            android:authorities="${applicationId}.shizuku;moe.shizuku.privileged.api"
+            android:authorities="${applicationId}.shizuku"
             android:directBootAware="true"
             android:enabled="true"
             android:exported="true"
@@ -362,11 +626,20 @@
 
         <provider
             android:name=".DhizukuProvider"
-            android:authorities="com.rosan.dhizuku;com.rosan.dhizuku.provider"
+            android:authorities="com.rosan.dhizuku;com.rosan.dhizuku.provider;${applicationId}.dhizuku_server.provider;${applicationId}.server.provider"
             android:directBootAware="true"
             android:enabled="true"
             android:exported="true"
             android:multiprocess="false" />
+
+        <provider
+            android:name=".settings.SettingsSharingProvider"
+            android:authorities="${applicationId}.settings.share"
+            android:directBootAware="true"
+            android:enabled="true"
+            android:exported="true"
+            android:multiprocess="false"
+            android:permission="af.shizuku.plus.permission.MANAGER" />
 
         <provider
             android:name="androidx.core.content.FileProvider"
@@ -412,7 +685,7 @@
         <!-- Fake ADB Server -->
         <activity
             android:name=".adb.FakeAdbPairingActivity"
-            android:theme="@android:style/Theme.DeviceDefault.Light.Dialog.Alert"
+            android:theme="@style/Theme.App.DialogHost"
             android:excludeFromRecents="true"
             android:exported="false" />
 
@@ -430,6 +703,57 @@
                     foreground-app check and reacts to system network callbacks, so battery impact is
                     minimal, and it is toggleable via settings." />
         </service>
+
+        <!-- Tasker/Locale-compatible automation plugin (#6): exposes start/stop as a plugin
+             action and "service is running" as a plugin condition to any Locale-style host app
+             (Tasker, MacroDroid, etc). -->
+        <activity
+            android:name="af.shizuku.manager.automation.locale.LocaleActionEditActivity"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher"
+            android:label="@string/automation_plugin_action_label"
+            android:theme="@style/Theme.App.DialogHost">
+            <intent-filter>
+                <action android:name="com.twofortyfouram.locale.intent.action.EDIT_SETTING" />
+                <!-- Required so hosts that launch the config screen via an implicit intent (which
+                     auto-adds CATEGORY_DEFAULT) can resolve this activity; without it those hosts
+                     can't open the plugin's settings at all. -->
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
+        <receiver
+            android:name="af.shizuku.manager.automation.locale.LocaleActionFireReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.twofortyfouram.locale.intent.action.FIRE_SETTING" />
+            </intent-filter>
+        </receiver>
+
+        <activity
+            android:name="af.shizuku.manager.automation.locale.LocaleConditionEditActivity"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher"
+            android:label="@string/automation_plugin_condition_label"
+            android:theme="@style/Theme.App.DialogHost">
+            <intent-filter>
+                <action android:name="com.twofortyfouram.locale.intent.action.EDIT_CONDITION" />
+                <!-- See EDIT_SETTING above: DEFAULT lets implicit-launch hosts resolve this. -->
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
+        <receiver
+            android:name=".worker.UpdateCheckWorker$LaterReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name="af.shizuku.manager.automation.locale.LocaleConditionQueryReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.twofortyfouram.locale.intent.action.QUERY_CONDITION" />
+            </intent-filter>
+        </receiver>
 
         <!-- AICore+ automation accessibility service. Restored: a modularity refactor
              (af6eca73) accidentally dropped this declaration, hiding it from Android's
@@ -451,6 +775,7 @@
              during pairing). Also dropped by af6eca73; restored alongside AICore+. -->
         <service
             android:name=".adb.AdbPairingAccessibilityService"
+            android:label="@string/accessibility_service_label"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
             android:exported="true">
             <intent-filter>
@@ -460,6 +785,18 @@
                 android:name="android.accessibilityservice"
                 android:resource="@xml/accessibility_service_config" />
         </service>
-    </application>
+            <!-- Keeps the manager process reachable while the server runs, so legacy rish clients
+             (MT Manager and other prebuilt rikka/rish loaders) can obtain the binder through the
+             REQUEST_BINDER broadcast. See docs/MT_COMPAT.md. -->
+        <service
+            android:name=".service.LegacyRishKeepAliveService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Keeps the Shizuku+ manager process reachable for legacy rish clients (MT Manager) while the privileged server is running." />
+        </service>
+
+</application>
 
 </manifest>

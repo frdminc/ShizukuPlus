@@ -1,79 +1,529 @@
 package af.shizuku.manager.home.compose
 
+import af.shizuku.manager.R
+import af.shizuku.manager.ShizukuSettings
+import af.shizuku.manager.utils.EnvironmentUtils
+import af.shizuku.manager.utils.HapticUtils
+import af.shizuku.manager.widget.FloatingNavBar
 import android.content.Context
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.*
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.lerp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.recyclerview.widget.RecyclerView
-import af.shizuku.manager.R
-import androidx.compose.foundation.Image
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.dp
-import af.shizuku.core.ui.compose.Button
-import af.shizuku.core.ui.compose.ButtonSize
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
     isEditMode: Boolean,
-    showEmptyState: Boolean,
+    isOneHanded: Boolean,
+    isOneUi: Boolean = ShizukuSettings.isOneUiThemeEnabled(),
+    isServerRunning: Boolean = false,
     onStopClick: () -> Unit,
     onSettingsClick: () -> Unit,
     onHelpClick: () -> Unit,
+    onDoneClick: () -> Unit,
     onRestoreHomeCards: () -> Unit,
-    recyclerViewProvider: (Context, PaddingValues) -> RecyclerView
+    recyclerViewProvider: (Context, PaddingValues) -> RecyclerView,
 ) {
+    val configuration = LocalConfiguration.current
+    val screenHeightDp = configuration.screenHeightDp.dp
+    val context = LocalContext.current
+    val appDisplayName = remember(context) { ShizukuSettings.getCustomAppName(context) }
+    val isDropIn = remember(context) { EnvironmentUtils.isDropIn(context) }
+    val animationsEnabled = ShizukuSettings.isExpressiveAnimationsEnabled()
+    // Header motion runs on the theme's MotionScheme springs; 0 animation scale (Expressive
+    // animations or system animations off) snaps.
+    val motionOn = ShizukuSettings.scaledAnimationDuration(200) > 0
+    val motionScheme = MaterialTheme.motionScheme
+
+    // Status bar height — must be included in the Surface height so content sits below it,
+    // not behind it. The inner Box gets windowInsetsPadding(statusBars) to push all content
+    // (icons, title) below the status bar without shrinking the available content area.
+    // Use safeDrawing (= systemBars ∪ displayCutout) so OEMs like Xiaomi HyperOS that report
+    // statusBars as 0 still give us the correct top offset and the icons remain clickable.
+    val statusBarPadding = WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding()
+
+    // When one-handed or One UI: expanded viewing area occupies ~38% of screen height,
+    // letting the thumb reach the interaction zone below. Otherwise stay at a flat 64dp bar.
+    val expandedHeight =
+        if (isOneHanded || isOneUi) {
+            (screenHeightDp * 0.38f).coerceIn(240.dp, 360.dp)
+        } else {
+            64.dp
+        }
+    val collapsedHeight = 64.dp
+
+    val density = LocalDensity.current
+    // Include status bar in the px values so the offset limit is calculated against the full
+    // on-screen bar height (content + status bar), keeping collapse math correct.
+    val expandedHeightPx = with(density) { (expandedHeight + statusBarPadding).toPx() }
+    val collapsedHeightPx = with(density) { (collapsedHeight + statusBarPadding).toPx() }
+    val heightOffsetLimit = -(expandedHeightPx - collapsedHeightPx)
+
+    val topAppBarState = rememberTopAppBarState()
+    // Override the limit each frame so the custom expanded height drives collapse instead of
+    // LargeTopAppBar's fixed internal size.
+    SideEffect {
+        if (topAppBarState.heightOffsetLimit != heightOffsetLimit) {
+            topAppBarState.heightOffsetLimit = heightOffsetLimit
+            // Re-coerce the existing offset to the new limit via the setter.
+            // heightOffset's getter returns the raw stored float without coercion; only the
+            // setter enforces [heightOffsetLimit, 0f]. Without this reassignment, switching
+            // from one-handed (large bar) to flat mode while scrolled down leaves heightOffset
+            // far below the new limit, making the next Compose frame produce a negative Surface
+            // height that throws "Padding must be non-negative".
+            topAppBarState.heightOffset = topAppBarState.heightOffset
+        }
+    }
+    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(topAppBarState)
+    // Snap fully open or fully closed when the user lifts their finger.
+    val isScrollIdle = remember { mutableStateOf(true) }
+    LaunchedEffect(isScrollIdle.value) {
+        if (isScrollIdle.value) {
+            val state = scrollBehavior.state
+            val fraction = state.collapsedFraction
+            if (fraction > 0.001f && fraction < 0.999f) {
+                val target = if (fraction >= 0.5f) state.heightOffsetLimit else 0f
+                Animatable(state.heightOffset).animateTo(
+                    target,
+                    spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium),
+                ) { state.heightOffset = value }
+            }
+        }
+    }
+
+    // In flat (non-one-handed, non-OneUI) mode treat the bar as always collapsed so the
+    // title never partially animates.
+    val fraction = if (isOneHanded || isOneUi) scrollBehavior.state.collapsedFraction else 1f
+    val curvedFraction = FastOutSlowInEasing.transform(fraction)
+
+    val isDarkTheme = androidx.compose.foundation.isSystemInDarkTheme()
+    val isBlackTheme =
+        isDarkTheme &&
+            af.shizuku.manager.app.ThemeHelper
+                .isBlackNightTheme(context)
+    val isOled =
+        (isBlackTheme || ShizukuSettings.isAmoledPlusEnabled()) &&
+            (isDarkTheme || ((context.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) == android.content.res.Configuration.UI_MODE_NIGHT_YES))
+    val homePageBackground = if (isOled) androidx.compose.ui.graphics.Color.Black else MaterialTheme.colorScheme.surface
+    val homeBarScrolledColor = if (isOled) androidx.compose.ui.graphics.Color.Black else MaterialTheme.colorScheme.surfaceContainer
+
     Scaffold(
+        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
-            TopAppBar(
-                title = { 
-                    Text(
-                        if (isEditMode) stringResource(R.string.home_edit_mode_hint) 
-                        else stringResource(R.string.app_name)
-                    ) 
-                },
-                actions = {
-                    if (!isEditMode) {
-                        IconButton(onClick = onStopClick) {
-                            Icon(
-                                painter = painterResource(id = R.drawable.ic_close_24),
-                                contentDescription = stringResource(id = R.string.action_stop)
-                            )
-                        }
-                        IconButton(onClick = onSettingsClick) {
-                            Icon(
-                                painter = painterResource(id = R.drawable.ic_settings_outline_24),
-                                contentDescription = stringResource(id = R.string.settings_title)
-                            )
-                        }
-                        IconButton(onClick = onHelpClick) {
-                            Icon(
-                                painter = painterResource(id = R.drawable.ic_help_outline_24),
-                                contentDescription = stringResource(id = R.string.settings_plus_learn_more)
-                            )
+            Surface(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .height(
+                            (expandedHeight + statusBarPadding + with(density) { scrollBehavior.state.heightOffset.toDp() })
+                                .coerceAtLeast(collapsedHeight + statusBarPadding),
+                        ),
+                color =
+                    androidx.compose.ui.graphics
+                        .lerp(homePageBackground, homeBarScrolledColor, curvedFraction),
+            ) {
+                // Use pre-computed statusBarPadding (captured before the Scaffold) rather than
+                // windowInsetsPadding(WindowInsets.statusBars) inside the topBar slot. Scaffold
+                // in Material3 1.4+ consumes contentWindowInsets before composing its slots, so
+                // WindowInsets.statusBars inside the topBar returns 0, hiding the action buttons
+                // behind the status bar on Android 17+ (#528).
+                val layoutDirection = LocalLayoutDirection.current
+                val safeHorizontalInsets = WindowInsets.safeDrawing.asPaddingValues()
+                val startPaddingInset = safeHorizontalInsets.calculateStartPadding(layoutDirection)
+                val endPaddingInset = safeHorizontalInsets.calculateEndPadding(layoutDirection)
+                Box(
+                    modifier =
+                        Modifier
+                            .fillMaxSize()
+                            .padding(
+                                top = statusBarPadding,
+                                start = startPaddingInset,
+                                end = endPaddingInset,
+                            ),
+                ) {
+                    // Action icons pinned at top-end inside the 64dp collapsed row
+
+                    AnimatedContent(
+                        targetState = isEditMode,
+                        transitionSpec = {
+                            val enter =
+                                if (motionOn) {
+                                    fadeIn(motionScheme.fastEffectsSpec())
+                                } else {
+                                    EnterTransition.None
+                                }
+                            val exit =
+                                if (motionOn) {
+                                    fadeOut(motionScheme.fastEffectsSpec())
+                                } else {
+                                    ExitTransition.None
+                                }
+                            (enter togetherWith exit) using
+                                SizeTransform(
+                                    clip = false,
+                                    sizeAnimationSpec = { _, _ -> if (motionOn) motionScheme.defaultSpatialSpec() else snap() },
+                                )
+                        },
+                        contentAlignment = Alignment.CenterEnd,
+                        modifier =
+                            Modifier
+                                .align(Alignment.TopEnd)
+                                // No backdrop: a transparent->surface gradient drew a grey block on
+                                // black/AMOLED pages, and the title already reserves end padding.
+                                .height(collapsedHeight),
+                        label = "topBarActions",
+                    ) { editMode ->
+                        val localView = LocalView.current
+                        Row(
+                            modifier = Modifier.padding(end = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (editMode) {
+                                IconButton(onClick = {
+                                    HapticUtils.tap(localView)
+                                    onRestoreHomeCards()
+                                }) {
+                                    Icon(
+                                        painter = painterResource(id = R.drawable.ic_restore_24),
+                                        contentDescription = stringResource(id = R.string.home_restore_default),
+                                    )
+                                }
+                                TextButton(onClick = {
+                                    HapticUtils.success(localView)
+                                    onDoneClick()
+                                }) {
+                                    Text(
+                                        text = stringResource(R.string.home_edit_mode_done),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+                            } else {
+                                // Top corner icons adapt contextually:
+                                // Stop is only shown when the service is actively running.
+                                // Help / Learn More is shown when stopped.
+                                // Settings is always available.
+                                if (isServerRunning) {
+                                    IconButton(onClick = {
+                                        HapticUtils.tap(localView)
+                                        onStopClick()
+                                    }) {
+                                        Icon(
+                                            painter = painterResource(id = R.drawable.ic_close_24),
+                                            contentDescription = stringResource(id = R.string.action_stop),
+                                        )
+                                    }
+                                } else {
+                                    IconButton(onClick = {
+                                        HapticUtils.tap(localView)
+                                        onHelpClick()
+                                    }) {
+                                        Icon(
+                                            painter = painterResource(id = R.drawable.ic_help_outline_24),
+                                            contentDescription = stringResource(id = R.string.settings_plus_learn_more),
+                                        )
+                                    }
+                                }
+                                var hasSettingsInNavBar by remember {
+                                    mutableStateOf(
+                                        ShizukuSettings.isHideTopSettingsWithNavbarEnabled() &&
+                                            FloatingNavBar.isEnabled() &&
+                                            FloatingNavBar.getActiveTabs().any { it.key == "settings" },
+                                    )
+                                }
+                                DisposableEffect(context) {
+                                    val prefs = ShizukuSettings.getPreferences()
+                                    val listener =
+                                        android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+                                            if (key == FloatingNavBar.KEY_ENABLED ||
+                                                key == FloatingNavBar.KEY_TAB_ORDER ||
+                                                key == FloatingNavBar.KEY_TABS ||
+                                                key == ShizukuSettings.Keys.KEY_HIDE_TOP_SETTINGS_WITH_NAVBAR
+                                            ) {
+                                                hasSettingsInNavBar =
+                                                    ShizukuSettings.isHideTopSettingsWithNavbarEnabled() &&
+                                                    FloatingNavBar.isEnabled() &&
+                                                    FloatingNavBar.getActiveTabs().any { it.key == "settings" }
+                                            }
+                                        }
+                                    prefs.registerOnSharedPreferenceChangeListener(listener)
+                                    onDispose {
+                                        prefs.unregisterOnSharedPreferenceChangeListener(listener)
+                                    }
+                                }
+                                if (!hasSettingsInNavBar) {
+                                    IconButton(onClick = {
+                                        HapticUtils.tap(localView)
+                                        onSettingsClick()
+                                    }) {
+                                        Icon(
+                                            painter = painterResource(id = R.drawable.ic_settings_outline_24),
+                                            contentDescription = stringResource(id = R.string.settings_title),
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
+
+                    // Title: slides from center (expanded) → start (collapsed) via BiasAlignment.
+                    // horizontalBias: 0 = center, -1 = start.
+                    val horizontalBias = -curvedFraction
+                    val startPadding = lerp(start = 24.dp, stop = 16.dp, fraction = curvedFraction)
+                    val endPaddingStop by animateDpAsState(
+                        targetValue = if (isEditMode) 120.dp else 96.dp,
+                        animationSpec = if (motionOn) motionScheme.defaultSpatialSpec() else snap(),
+                        label = "titleEndPaddingStop",
+                    )
+                    val endPadding = lerp(start = 24.dp, stop = endPaddingStop, fraction = curvedFraction)
+                    val isBoldTypography = ShizukuSettings.isBoldTypographyEnabled()
+                    val titleFontSize =
+                        lerp(
+                            start = if (isOneUi) 36.sp else 32.sp,
+                            stop = 22.sp,
+                            fraction = curvedFraction,
+                        )
+                    val titleFontWeight =
+                        if (isOneUi) {
+                            if (curvedFraction > 0.65f) {
+                                if (isBoldTypography) FontWeight.ExtraBold else FontWeight.Bold
+                            } else {
+                                if (isBoldTypography) FontWeight.Black else FontWeight.ExtraBold
+                            }
+                        } else {
+                            if (curvedFraction > 0.65f) {
+                                if (isBoldTypography) FontWeight.Bold else FontWeight.SemiBold
+                            } else {
+                                if (isBoldTypography) FontWeight.ExtraBold else FontWeight.Medium
+                            }
+                        }
+                    val titleLetterSpacing =
+                        if (isOneUi) {
+                            lerp((-0.6).sp, (-0.2).sp, curvedFraction)
+                        } else {
+                            lerp((-0.2).sp, 0.sp, curvedFraction)
+                        }
+
+                    Box(
+                        modifier =
+                            Modifier
+                                .fillMaxSize()
+                                .padding(
+                                    start = startPadding,
+                                    end = endPadding,
+                                    top = lerp(start = if (isOneUi) 32.dp else 24.dp, stop = 0.dp, fraction = curvedFraction),
+                                ),
+                        contentAlignment = BiasAlignment(horizontalBias, 0f),
+                    ) {
+                        Column(
+                            horizontalAlignment = if (curvedFraction > 0.5f) Alignment.Start else Alignment.CenterHorizontally,
+                        ) {
+                            Crossfade(
+                                targetState = isEditMode,
+                                animationSpec = if (motionOn) motionScheme.defaultEffectsSpec() else snap(),
+                                label = "titleContent",
+                            ) { editMode ->
+                                if (editMode) {
+                                    Text(
+                                        text = stringResource(R.string.home_edit_mode_title),
+                                        style =
+                                            MaterialTheme.typography.headlineLarge.copy(
+                                                fontWeight = titleFontWeight,
+                                                fontSize = titleFontSize,
+                                                letterSpacing = titleLetterSpacing,
+                                            ),
+                                        textAlign = if (curvedFraction > 0.5f) TextAlign.Start else TextAlign.Center,
+                                        maxLines = if (curvedFraction > 0.65f) 1 else 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                } else if (isDropIn) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = if (curvedFraction > 0.5f) Arrangement.Start else Arrangement.Center,
+                                    ) {
+                                        Text(
+                                            text = if (appDisplayName != stringResource(R.string.app_name)) appDisplayName else stringResource(R.string.brand_shizuku_plus),
+                                            modifier = Modifier.weight(1f, fill = false),
+                                            style =
+                                                MaterialTheme.typography.headlineLarge.copy(
+                                                    fontWeight = titleFontWeight,
+                                                    fontSize = titleFontSize,
+                                                    letterSpacing = titleLetterSpacing,
+                                                ),
+                                            textAlign = if (curvedFraction > 0.5f) TextAlign.Start else TextAlign.Center,
+                                            maxLines = if (curvedFraction > 0.65f) 1 else 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Spacer(modifier = Modifier.width(lerp(8.dp, 6.dp, curvedFraction)))
+                                        Surface(
+                                            shape = RoundedCornerShape(100),
+                                            color = MaterialTheme.colorScheme.secondaryContainer,
+                                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            tonalElevation = 1.dp,
+                                        ) {
+                                            Text(
+                                                text = stringResource(R.string.brand_drop_in),
+                                                style =
+                                                    MaterialTheme.typography.labelSmall.copy(
+                                                        fontWeight = FontWeight.Bold,
+                                                        letterSpacing = 0.4.sp,
+                                                        fontSize = 11.sp,
+                                                    ),
+                                                modifier =
+                                                    Modifier.padding(
+                                                        horizontal = lerp(8.dp, 6.dp, curvedFraction),
+                                                        vertical = lerp(3.dp, 2.dp, curvedFraction),
+                                                    ),
+                                                maxLines = 1,
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    Text(
+                                        text = appDisplayName,
+                                        style =
+                                            MaterialTheme.typography.headlineLarge.copy(
+                                                fontWeight = titleFontWeight,
+                                                fontSize = titleFontSize,
+                                                letterSpacing = titleLetterSpacing,
+                                            ),
+                                        textAlign = if (curvedFraction > 0.5f) TextAlign.Start else TextAlign.Center,
+                                        maxLines = if (curvedFraction > 0.65f) 1 else 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            } // end Crossfade
+
+                            // No status subtitle here: the server status card directly below already says
+                            // whether Shizuku is running, so the header repeated it word for word.
+                        }
+                    }
+
+                    // Hairline divider fades in as the bar collapses
+                    if (curvedFraction > 0.4f) {
+                        val dividerAlpha = ((curvedFraction - 0.4f) / 0.6f).coerceIn(0f, 1f)
+                        Box(
+                            modifier =
+                                Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .fillMaxWidth()
+                                    .height(0.8.dp)
+                                    .graphicsLayer { alpha = dividerAlpha }
+                                    .background(
+                                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f),
+                                    ),
+                        )
+                    }
                 }
-            )
-        }
+            }
+        },
     ) { innerPadding ->
-        Box(
-            modifier = Modifier.fillMaxSize()
-        ) {
-            if (showEmptyState) {
-                Box(modifier = Modifier.padding(innerPadding)) {
-                    HomeEmptyState(onRestoreHomeCards)
-                }
+        // innerPadding.top decreases as the bar collapses during scroll. Using it directly
+        // causes recyclerViewProvider to call setPadding with shrinking values every frame,
+        // which fights the RecyclerView's own scroll and pulls content upward mid-scroll.
+        // Fix: track the maximum top seen — that's the fully-expanded bar height + insets,
+        // which is the correct permanent RecyclerView top padding. It only rises (never drops
+        // during scroll), so the RecyclerView padding is stable once the bar is first rendered.
+        val stableTop = remember(expandedHeight) { mutableStateOf(0.dp) }
+        SideEffect {
+            val t = innerPadding.calculateTopPadding()
+            if (t > stableTop.value) stableTop.value = t
+        }
+        val navClearance =
+            if (ShizukuSettings.isFloatingNavBarEnabled()) {
+                160.dp
             } else {
+                72.dp
+            }
+        val adjustedPadding =
+            PaddingValues(
+                top = stableTop.value,
+                bottom = innerPadding.calculateBottomPadding() + navClearance,
+            )
+        AnimatedGradientBackground(pureBlack = isOled) {
+            Box(modifier = Modifier.fillMaxSize()) {
                 AndroidView(
-                    factory = { context -> recyclerViewProvider(context, innerPadding) },
-                    update = { view -> recyclerViewProvider(view.context, innerPadding) },
-                    modifier = Modifier.fillMaxSize()
+                    factory = { context ->
+                        recyclerViewProvider(context, adjustedPadding).also { rv ->
+                            (rv.parent as? android.view.ViewGroup)?.removeView(rv)
+                            (rv.getTag(R.id.tag_home_scroll_listener) as? RecyclerView.OnScrollListener)?.let { oldListener ->
+                                rv.removeOnScrollListener(oldListener)
+                            }
+                            val newListener =
+                                object : RecyclerView.OnScrollListener() {
+                                    override fun onScrolled(
+                                        recyclerView: RecyclerView,
+                                        dx: Int,
+                                        dy: Int,
+                                    ) {
+                                        val state = scrollBehavior.state
+                                        val limit = state.heightOffsetLimit
+                                        when {
+                                            dy > 0 ->
+                                                state.heightOffset =
+                                                    (state.heightOffset - dy).coerceAtLeast(limit)
+                                            dy < 0 && !recyclerView.canScrollVertically(-1) ->
+                                                state.heightOffset =
+                                                    (state.heightOffset - dy).coerceAtMost(0f)
+                                        }
+                                        state.contentOffset -= dy
+                                    }
+
+                                    override fun onScrollStateChanged(
+                                        recyclerView: RecyclerView,
+                                        newState: Int,
+                                    ) {
+                                        isScrollIdle.value = (newState == RecyclerView.SCROLL_STATE_IDLE)
+                                    }
+                                }
+                            rv.addOnScrollListener(newListener)
+                            rv.setTag(R.id.tag_home_scroll_listener, newListener)
+                        }
+                    },
+                    update = { view -> recyclerViewProvider(view.context, adjustedPadding) },
+                    onRelease = { rv ->
+                        (rv.getTag(R.id.tag_home_scroll_listener) as? RecyclerView.OnScrollListener)?.let {
+                            rv.removeOnScrollListener(it)
+                            rv.setTag(R.id.tag_home_scroll_listener, null)
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize(),
                 )
             }
         }
@@ -81,38 +531,55 @@ fun HomeScreen(
 }
 
 @Composable
-fun HomeEmptyState(onRestoreHomeCards: () -> Unit) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
-    ) {
-        Image(
-            painter = painterResource(R.drawable.ic_empty_home_24),
-            contentDescription = null,
-            modifier = Modifier.size(72.dp)
-        )
-        Spacer(modifier = Modifier.height(16.dp))
-        Text(
-            text = stringResource(R.string.empty_state_title_no_home_cards),
-            style = MaterialTheme.typography.titleLarge,
-            textAlign = TextAlign.Center
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = stringResource(R.string.empty_state_description_no_home_cards),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center
-        )
-        Spacer(modifier = Modifier.height(24.dp))
-        Button(
-            size = ButtonSize.Medium,
-            onClick = onRestoreHomeCards
-        ) {
-            Text(stringResource(R.string.empty_state_action_restore_home_cards))
+fun AnimatedGradientBackground(
+    pureBlack: Boolean = false,
+    content: @Composable () -> Unit,
+) {
+    // AMOLED / AMOLED+: the tint (3-8% primary/tertiary/secondary) is what kept the home page
+    // from being true black. Keep it pure black there, no animation running.
+    if (pureBlack) {
+        Box(modifier = Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black)) {
+            content()
         }
+        return
+    }
+    val animationsEnabled = ShizukuSettings.isExpressiveAnimationsEnabled()
+    val infiniteTransition = rememberInfiniteTransition(label = "gradientTransition")
+    val alphaAnim =
+        infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = if (animationsEnabled) 1f else 0f,
+            animationSpec =
+                infiniteRepeatable(
+                    animation = tween(15000, easing = LinearEasing),
+                    repeatMode = RepeatMode.Reverse,
+                ),
+            label = "gradientAlpha",
+        )
+
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val tertiaryColor = MaterialTheme.colorScheme.tertiary
+    val secondaryColor = MaterialTheme.colorScheme.secondary
+
+    Box(
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .drawBehind {
+                    val a = alphaAnim.value
+                    val c1 = primaryColor.copy(alpha = 0.03f + 0.05f * a)
+                    val c2 = tertiaryColor.copy(alpha = 0.03f + 0.05f * (1f - a))
+                    val c3 = secondaryColor.copy(alpha = 0.03f)
+
+                    drawRect(
+                        brush =
+                            Brush.sweepGradient(
+                                colors = listOf(c1, c2, c3, c1),
+                                center = Offset(size.width, size.height),
+                            ),
+                    )
+                },
+    ) {
+        content()
     }
 }

@@ -1,79 +1,74 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <style name="ThemeOverlay"/>
     <style name="ThemeOverlay.Accent" parent=""/>
 
+    <!-- AMOLED / Black Night overlay — background and base surfaces are pure black; elevated
+         containers use subtle near-black tones so cards, dialogs, and sheets have visible
+         depth without wasting pixels on a fully white-lit background. -->
     <style name="ThemeOverlay.Black">
-        <item name="android:colorPrimary">@android:color/black</item>
         <item name="android:colorPrimaryDark">@android:color/black</item>
         <item name="android:colorBackground">@android:color/black</item>
+        <item name="android:windowBackground">@android:color/black</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="colorSurface">@android:color/black</item>
-        <item name="colorSurfaceContainerLow">?colorSurfaceContainerLowest</item>
-        <!-- Cards/settings groups use colorSurfaceContainerHigh (see home_item_container.xml,
-             M3ECardItemDecoration) - dial it down one tone step so AMOLED cards stay close to
-             true black instead of inheriting the base theme's full-contrast High tone. -->
-        <item name="colorSurfaceContainerHigh">?colorSurfaceContainer</item>
+        <item name="colorSurfaceDim">@android:color/black</item>
+        <item name="colorSurfaceBright">#1A1A1A</item>
+        <item name="colorSurfaceContainerLowest">@android:color/black</item>
+        <item name="colorSurfaceContainerLow">@android:color/black</item>
+        <item name="colorSurfaceContainer">#0B0B0B</item>
+        <item name="colorSurfaceContainerHigh">#121212</item>
+        <item name="colorSurfaceContainerHighest">#181818</item>
+    </style>
+
+    <!-- AMOLED+ overlay — extends AMOLED by also forcing all elevated surface container
+         tokens to pure black so cards blend completely with the background. Enable via the
+         "AMOLED+" toggle in Personalization; requires AMOLED Night mode to be active. -->
+    <style name="ThemeOverlay.Black.Plus" parent="ThemeOverlay.Black">
+        <item name="colorSurfaceBright">@android:color/black</item>
+        <item name="colorSurfaceContainerLow">@android:color/black</item>
+        <item name="colorSurfaceContainer">@android:color/black</item>
+        <item name="colorSurfaceContainerHigh">@android:color/black</item>
+        <item name="colorSurfaceContainerHighest">@android:color/black</item>
+    </style>
+
+    <!-- AMOLED outlines, applied after ThemeOverlay.Black(.Plus) at standard contrast only: the
+         Medium/High contrast schemes bring stronger outlines that these would replace. -->
+    <style name="ThemeOverlay.Black.Outlines" parent="">
+        <item name="colorOutline">#4A4A4A</item>
+        <item name="colorOutlineVariant">#262626</item>
+    </style>
+    <style name="ThemeOverlay.Black.Plus.Outlines" parent="">
+        <item name="colorOutline">#333333</item>
+        <item name="colorOutlineVariant">#1C1C1C</item>
+    </style>
+
+    <!-- High contrast with system (dynamic) colours: outlines only. Custom accents and Default use
+         their generated High contrast scheme instead (themes_accents.xml). -->
+    <style name="ThemeOverlay.HighContrast" parent="">
+        <item name="colorOutline">#424242</item>
+        <item name="colorOutlineVariant">#757575</item>
+    </style>
+    <style name="ThemeOverlay.HighContrast.Dark" parent="">
+        <item name="colorOutline">#9E9E9E</item>
+        <item name="colorOutlineVariant">#616161</item>
+    </style>
+
+    <!--
+        Classic (non-Expressive) alert dialogs, applied when "expressive_dialogs" is off. The base
+        Theme.Material3Expressive.* themes already select MDC's ThemeOverlay.Material3Expressive.MaterialAlertDialog
+        (and ...Dialog.Alert for framework AlertDialog), so these point back at the plain Material 3 ones.
+    -->
+    <style name="ThemeOverlay.Dialogs.Classic" parent="">
+        <item name="materialAlertDialogTheme">@style/ThemeOverlay.Material3.MaterialAlertDialog</item>
+        <item name="alertDialogTheme">@style/ThemeOverlay.Material3.Dialog.Alert</item>
     </style>
 
     <style name="ThemeOverlay.DynamicColors.Light" parent="ThemeOverlay.Material3.DynamicColors.Light.Shizuku"/>
 
     <style name="ThemeOverlay.DynamicColors.Dark" parent="ThemeOverlay.Material3.DynamicColors.Dark.Shizuku"/>
 
-    <!-- Violet Accent Overlay -->
-    <style name="ThemeOverlay.Accent.Violet">
-        <item name="colorPrimary">#7B1FA2</item>
-        <item name="colorPrimaryContainer">#F3E5F5</item>
-        <item name="colorOnPrimary">#FFFFFF</item>
-        <item name="colorOnPrimaryContainer">#4A148C</item>
-    </style>
-    <style name="ThemeOverlay.Accent.Violet.Dark">
-        <item name="colorPrimary">#E040FB</item>
-        <item name="colorPrimaryContainer">#4A148C</item>
-        <item name="colorOnPrimary">#000000</item>
-        <item name="colorOnPrimaryContainer">#F3E5F5</item>
-    </style>
-
-    <!-- Green Accent Overlay -->
-    <style name="ThemeOverlay.Accent.Green">
-        <item name="colorPrimary">#00796B</item>
-        <item name="colorPrimaryContainer">#E0F2F1</item>
-        <item name="colorOnPrimary">#FFFFFF</item>
-        <item name="colorOnPrimaryContainer">#004D40</item>
-    </style>
-    <style name="ThemeOverlay.Accent.Green.Dark">
-        <item name="colorPrimary">#64FFDA</item>
-        <item name="colorPrimaryContainer">#004D40</item>
-        <item name="colorOnPrimary">#000000</item>
-        <item name="colorOnPrimaryContainer">#E0F2F1</item>
-    </style>
-
-    <!-- Crimson Accent Overlay -->
-    <style name="ThemeOverlay.Accent.Crimson">
-        <item name="colorPrimary">#C2185B</item>
-        <item name="colorPrimaryContainer">#FCE4EC</item>
-        <item name="colorOnPrimary">#FFFFFF</item>
-        <item name="colorOnPrimaryContainer">#880E4F</item>
-    </style>
-    <style name="ThemeOverlay.Accent.Crimson.Dark">
-        <item name="colorPrimary">#FF4081</item>
-        <item name="colorPrimaryContainer">#880E4F</item>
-        <item name="colorOnPrimary">#000000</item>
-        <item name="colorOnPrimaryContainer">#FCE4EC</item>
-    </style>
-
-    <!-- Ocean Accent Overlay -->
-    <style name="ThemeOverlay.Accent.Ocean">
-        <item name="colorPrimary">#0288D1</item>
-        <item name="colorPrimaryContainer">#E1F5FE</item>
-        <item name="colorOnPrimary">#FFFFFF</item>
-        <item name="colorOnPrimaryContainer">#01579B</item>
-    </style>
-    <style name="ThemeOverlay.Accent.Ocean.Dark">
-        <item name="colorPrimary">#40C4FF</item>
-        <item name="colorPrimaryContainer">#01579B</item>
-        <item name="colorOnPrimary">#000000</item>
-        <item name="colorOnPrimaryContainer">#E1F5FE</item>
-    </style>
+    <!-- Custom accent schemes (every contrast level) are generated into themes_accents.xml. -->
 
     <!--
         Shape Style overlays (settings key "shape_style", gated on "expressive_shapes").
@@ -99,7 +94,19 @@
     </style>
     <style name="ShapeAppearance.Modern.Corner.ExtraLarge" parent="ShapeAppearance.Material3.Corner.ExtraLarge">
         <item name="cornerFamily">rounded</item>
-        <item name="cornerSize">28dp</item>
+        <item name="cornerSize">32dp</item>
+    </style>
+    <style name="ShapeAppearance.Modern.Corner.LargeIncreased" parent="ShapeAppearance.Material3.Corner.LargeIncreased">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">20dp</item>
+    </style>
+    <style name="ShapeAppearance.Modern.Corner.ExtraLargeIncreased" parent="ShapeAppearance.Material3.Corner.ExtraLargeIncreased">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">32dp</item>
+    </style>
+    <style name="ShapeAppearance.Modern.Corner.ExtraExtraLarge" parent="ShapeAppearance.Material3.Corner.ExtraExtraLarge">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">48dp</item>
     </style>
     <style name="ThemeOverlay.Shape" parent=""/>
 
@@ -109,6 +116,9 @@
         <item name="shapeAppearanceCornerMedium">@style/ShapeAppearance.Modern.Corner.Medium</item>
         <item name="shapeAppearanceCornerLarge">@style/ShapeAppearance.Modern.Corner.Large</item>
         <item name="shapeAppearanceCornerExtraLarge">@style/ShapeAppearance.Modern.Corner.ExtraLarge</item>
+        <item name="shapeAppearanceCornerLargeIncreased">@style/ShapeAppearance.Modern.Corner.LargeIncreased</item>
+        <item name="shapeAppearanceCornerExtraLargeIncreased">@style/ShapeAppearance.Modern.Corner.ExtraLargeIncreased</item>
+        <item name="shapeAppearanceCornerExtraExtraLarge">@style/ShapeAppearance.Modern.Corner.ExtraExtraLarge</item>
     </style>
 
     <!-- Classic (Material 2): flatter, boxier corners, no "Full"/pill shapes. -->
@@ -132,12 +142,27 @@
         <item name="cornerFamily">rounded</item>
         <item name="cornerSize">8dp</item>
     </style>
+    <style name="ShapeAppearance.Classic.Corner.LargeIncreased" parent="ShapeAppearance.Material3.Corner.LargeIncreased">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">8dp</item>
+    </style>
+    <style name="ShapeAppearance.Classic.Corner.ExtraLargeIncreased" parent="ShapeAppearance.Material3.Corner.ExtraLargeIncreased">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">12dp</item>
+    </style>
+    <style name="ShapeAppearance.Classic.Corner.ExtraExtraLarge" parent="ShapeAppearance.Material3.Corner.ExtraExtraLarge">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">16dp</item>
+    </style>
     <style name="ThemeOverlay.Shape.Classic">
         <item name="shapeAppearanceCornerExtraSmall">@style/ShapeAppearance.Classic.Corner.ExtraSmall</item>
         <item name="shapeAppearanceCornerSmall">@style/ShapeAppearance.Classic.Corner.Small</item>
         <item name="shapeAppearanceCornerMedium">@style/ShapeAppearance.Classic.Corner.Medium</item>
         <item name="shapeAppearanceCornerLarge">@style/ShapeAppearance.Classic.Corner.Large</item>
         <item name="shapeAppearanceCornerExtraLarge">@style/ShapeAppearance.Classic.Corner.ExtraLarge</item>
+        <item name="shapeAppearanceCornerLargeIncreased">@style/ShapeAppearance.Classic.Corner.LargeIncreased</item>
+        <item name="shapeAppearanceCornerExtraLargeIncreased">@style/ShapeAppearance.Classic.Corner.ExtraLargeIncreased</item>
+        <item name="shapeAppearanceCornerExtraExtraLarge">@style/ShapeAppearance.Classic.Corner.ExtraExtraLarge</item>
     </style>
 
     <!-- Organic (Squircle): generously rounded, continuous-looking corners throughout. -->
@@ -159,7 +184,19 @@
     </style>
     <style name="ShapeAppearance.Squircle.Corner.ExtraLarge" parent="ShapeAppearance.Material3.Corner.ExtraLarge">
         <item name="cornerFamily">rounded</item>
-        <item name="cornerSize">36dp</item>
+        <item name="cornerSize">32dp</item>
+    </style>
+    <style name="ShapeAppearance.Squircle.Corner.LargeIncreased" parent="ShapeAppearance.Material3.Corner.LargeIncreased">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">28dp</item>
+    </style>
+    <style name="ShapeAppearance.Squircle.Corner.ExtraLargeIncreased" parent="ShapeAppearance.Material3.Corner.ExtraLargeIncreased">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">32dp</item>
+    </style>
+    <style name="ShapeAppearance.Squircle.Corner.ExtraExtraLarge" parent="ShapeAppearance.Material3.Corner.ExtraExtraLarge">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">48dp</item>
     </style>
     <style name="ThemeOverlay.Shape.Squircle">
         <item name="shapeAppearanceCornerExtraSmall">@style/ShapeAppearance.Squircle.Corner.ExtraSmall</item>
@@ -167,6 +204,61 @@
         <item name="shapeAppearanceCornerMedium">@style/ShapeAppearance.Squircle.Corner.Medium</item>
         <item name="shapeAppearanceCornerLarge">@style/ShapeAppearance.Squircle.Corner.Large</item>
         <item name="shapeAppearanceCornerExtraLarge">@style/ShapeAppearance.Squircle.Corner.ExtraLarge</item>
+        <item name="shapeAppearanceCornerLargeIncreased">@style/ShapeAppearance.Squircle.Corner.LargeIncreased</item>
+        <item name="shapeAppearanceCornerExtraLargeIncreased">@style/ShapeAppearance.Squircle.Corner.ExtraLargeIncreased</item>
+        <item name="shapeAppearanceCornerExtraExtraLarge">@style/ShapeAppearance.Squircle.Corner.ExtraExtraLarge</item>
+    </style>
+
+    <!-- Cut (Angular): M3 Expressive's "Embrace Tension" principle (mixing sharp/angular forms
+         with soft/rounded ones) via the CUT corner family (a stable, non-experimental
+         ShapeAppearance attribute) instead of ROUNDED - a genuinely different silhouette from the
+         other three styles, not just a different radius on the same rounded-rect shape. Google's
+         actual M3 Expressive polygon shape library (MaterialShapes - cookie/sunny/clover/pill,
+         see androidx.compose.material3.MaterialShapes) can't be adopted here: it's a Compose-only
+         Canvas/RoundedPolygon renderer with no equivalent in the ShapeAppearanceModel/
+         MaterialCardView system this app's (mostly XML View-based) UI uses, and it's still
+         @ExperimentalMaterial3ExpressiveApi (material3 1.5.0-alpha) besides. -->
+    <style name="ShapeAppearance.Cut.Corner.ExtraSmall" parent="ShapeAppearance.Material3.Corner.ExtraSmall">
+        <item name="cornerFamily">cut</item>
+        <item name="cornerSize">4dp</item>
+    </style>
+    <style name="ShapeAppearance.Cut.Corner.Small" parent="ShapeAppearance.Material3.Corner.Small">
+        <item name="cornerFamily">cut</item>
+        <item name="cornerSize">8dp</item>
+    </style>
+    <style name="ShapeAppearance.Cut.Corner.Medium" parent="ShapeAppearance.Material3.Corner.Medium">
+        <item name="cornerFamily">cut</item>
+        <item name="cornerSize">12dp</item>
+    </style>
+    <style name="ShapeAppearance.Cut.Corner.Large" parent="ShapeAppearance.Material3.Corner.Large">
+        <item name="cornerFamily">cut</item>
+        <item name="cornerSize">16dp</item>
+    </style>
+    <style name="ShapeAppearance.Cut.Corner.ExtraLarge" parent="ShapeAppearance.Material3.Corner.ExtraLarge">
+        <item name="cornerFamily">cut</item>
+        <item name="cornerSize">28dp</item>
+    </style>
+    <style name="ShapeAppearance.Cut.Corner.LargeIncreased" parent="ShapeAppearance.Material3.Corner.LargeIncreased">
+        <item name="cornerFamily">cut</item>
+        <item name="cornerSize">20dp</item>
+    </style>
+    <style name="ShapeAppearance.Cut.Corner.ExtraLargeIncreased" parent="ShapeAppearance.Material3.Corner.ExtraLargeIncreased">
+        <item name="cornerFamily">cut</item>
+        <item name="cornerSize">32dp</item>
+    </style>
+    <style name="ShapeAppearance.Cut.Corner.ExtraExtraLarge" parent="ShapeAppearance.Material3.Corner.ExtraExtraLarge">
+        <item name="cornerFamily">cut</item>
+        <item name="cornerSize">48dp</item>
+    </style>
+    <style name="ThemeOverlay.Shape.Cut">
+        <item name="shapeAppearanceCornerExtraSmall">@style/ShapeAppearance.Cut.Corner.ExtraSmall</item>
+        <item name="shapeAppearanceCornerSmall">@style/ShapeAppearance.Cut.Corner.Small</item>
+        <item name="shapeAppearanceCornerMedium">@style/ShapeAppearance.Cut.Corner.Medium</item>
+        <item name="shapeAppearanceCornerLarge">@style/ShapeAppearance.Cut.Corner.Large</item>
+        <item name="shapeAppearanceCornerExtraLarge">@style/ShapeAppearance.Cut.Corner.ExtraLarge</item>
+        <item name="shapeAppearanceCornerLargeIncreased">@style/ShapeAppearance.Cut.Corner.LargeIncreased</item>
+        <item name="shapeAppearanceCornerExtraLargeIncreased">@style/ShapeAppearance.Cut.Corner.ExtraLargeIncreased</item>
+        <item name="shapeAppearanceCornerExtraExtraLarge">@style/ShapeAppearance.Cut.Corner.ExtraExtraLarge</item>
     </style>
 
     <!--
@@ -175,5 +267,235 @@
         since shape_style's own preference entry is disabled/irrelevant while this is off.
     -->
     <style name="ThemeOverlay.Shapes.Standard" parent="ThemeOverlay.Shape.Modern"/>
+
+    <!--
+        Sharp / Flat Edges (settings key "rounded_edges_enabled", when turned OFF): removes corner
+        rounding across cards, dialogs, and containers for a clean, sharp-edged aesthetic.
+    -->
+    <style name="ShapeAppearance.Sharp.Corner" parent="ShapeAppearance.Material3.Corner.None">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">0dp</item>
+    </style>
+    <style name="ThemeOverlay.Shape.Sharp">
+        <item name="shapeAppearanceCornerExtraSmall">@style/ShapeAppearance.Sharp.Corner</item>
+        <item name="shapeAppearanceCornerSmall">@style/ShapeAppearance.Sharp.Corner</item>
+        <item name="shapeAppearanceCornerMedium">@style/ShapeAppearance.Sharp.Corner</item>
+        <item name="shapeAppearanceCornerLarge">@style/ShapeAppearance.Sharp.Corner</item>
+        <item name="shapeAppearanceCornerExtraLarge">@style/ShapeAppearance.Sharp.Corner</item>
+        <item name="shapeAppearanceCornerLargeIncreased">@style/ShapeAppearance.Sharp.Corner</item>
+        <item name="shapeAppearanceCornerExtraLargeIncreased">@style/ShapeAppearance.Sharp.Corner</item>
+        <item name="shapeAppearanceCornerExtraExtraLarge">@style/ShapeAppearance.Sharp.Corner</item>
+        <item name="cardCornerRadius">0dp</item>
+    </style>
+
+    <!--
+        One UI style theme overlay (settings key "oneui_theme_enabled").
+        Deliberately structure-only, not color: extra-large rounded corners, heavier typography,
+        and One UI-style preference padding - the app's existing dynamic-color/custom-accent
+        toggle already covers color (and on One UI 4.1+ that toggle already tracks the device's
+        real Monet/wallpaper color, since Samsung's dynamic theming is built on the same
+        system_accent1/2/3 tokens). A separate fixed "Galaxy Blue" override here would fight that
+        instead of composing with it, so this overlay sets no color attrs at all.
+    -->
+    <style name="ShapeAppearance.OneUI.Corner.ExtraSmall" parent="ShapeAppearance.Material3.Corner.ExtraSmall">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">4dp</item>
+    </style>
+    <style name="ShapeAppearance.OneUI.Corner.Small" parent="ShapeAppearance.Material3.Corner.Small">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">12dp</item>
+    </style>
+    <style name="ShapeAppearance.OneUI.Corner.Medium" parent="ShapeAppearance.Material3.Corner.Medium">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">16dp</item>
+    </style>
+    <style name="ShapeAppearance.OneUI.Corner.Large" parent="ShapeAppearance.Material3.Corner.Large">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">28dp</item>
+    </style>
+    <style name="ShapeAppearance.OneUI.Corner.ExtraLarge" parent="ShapeAppearance.Material3.Corner.ExtraLarge">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">32dp</item>
+    </style>
+    <style name="ShapeAppearance.OneUI.Corner.LargeIncreased" parent="ShapeAppearance.Material3.Corner.LargeIncreased">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">28dp</item>
+    </style>
+    <style name="ShapeAppearance.OneUI.Corner.ExtraLargeIncreased" parent="ShapeAppearance.Material3.Corner.ExtraLargeIncreased">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">32dp</item>
+    </style>
+    <style name="ShapeAppearance.OneUI.Corner.ExtraExtraLarge" parent="ShapeAppearance.Material3.Corner.ExtraExtraLarge">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">48dp</item>
+    </style>
+
+    <style name="ThemeOverlay.OneUI" parent="">
+        <!-- One UI signature extra-large corners -->
+        <item name="shapeAppearanceCornerExtraSmall">@style/ShapeAppearance.OneUI.Corner.ExtraSmall</item>
+        <item name="shapeAppearanceCornerSmall">@style/ShapeAppearance.OneUI.Corner.Small</item>
+        <item name="shapeAppearanceCornerMedium">@style/ShapeAppearance.OneUI.Corner.Medium</item>
+        <item name="shapeAppearanceCornerLarge">@style/ShapeAppearance.OneUI.Corner.Large</item>
+        <item name="shapeAppearanceCornerExtraLarge">@style/ShapeAppearance.OneUI.Corner.ExtraLarge</item>
+        <item name="shapeAppearanceCornerLargeIncreased">@style/ShapeAppearance.OneUI.Corner.LargeIncreased</item>
+        <item name="shapeAppearanceCornerExtraLargeIncreased">@style/ShapeAppearance.OneUI.Corner.ExtraLargeIncreased</item>
+        <item name="shapeAppearanceCornerExtraExtraLarge">@style/ShapeAppearance.OneUI.Corner.ExtraExtraLarge</item>
+        <!-- Bolder headline typography (One UI "SamsungOne" look) -->
+        <item name="textAppearanceHeadlineLarge">@style/TextAppearance.OneUI.HeadlineLarge</item>
+        <item name="textAppearanceTitleLarge">@style/TextAppearance.OneUI.TitleLarge</item>
+        <item name="textAppearanceTitleMedium">@style/TextAppearance.OneUI.TitleMedium</item>
+        <!-- Preference screens: bold category headers + One UI item padding. The rikka library
+             already sets listPreferredItemPadding* to 24dp/16dp and category title color to
+             ?colorPrimary (whatever that resolves to - dynamic/accent/default), so those are
+             free; only the text style (size/weight/spacing) is set here. -->
+        <item name="preferenceTheme">@style/AppTheme.PreferenceThemeOverlay.OneUI</item>
+        <!-- Explicit padding assertion (rikka's ThemeOverlay.Rikka.Material3.Preference
+             sets these but isn't guaranteed to be applied when we apply at overlay level) -->
+        <item name="android:listPreferredItemPaddingStart">16dp</item>
+        <item name="android:listPreferredItemPaddingEnd">16dp</item>
+    </style>
+
+    <!-- Samsung SESL: 34sp expanded title, 30sp when a subtitle sits under it (all our headers
+         have one). 38sp pushed long titles like "Application management" off the edge. -->
+    <style name="TextAppearance.OneUI.HeadlineLarge" parent="TextAppearance.Material3.HeadlineLarge">
+        <item name="android:textSize">30sp</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:letterSpacing">-0.01</item>
+    </style>
+    <!-- 22sp keeps titleLarge below headlineSmall (24sp); 26sp inverted the hierarchy. -->
+    <style name="TextAppearance.OneUI.TitleLarge" parent="TextAppearance.Material3.TitleLarge">
+        <item name="android:textSize">22sp</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+    <style name="TextAppearance.OneUI.TitleMedium" parent="TextAppearance.Material3.TitleMedium">
+        <item name="android:textSize">17sp</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+
+    <!--
+        Bold Typography overlay (settings key "bold_typography").
+        Swaps the display, headline, title and label roles for their M3 Expressive Emphasized
+        styles (heavier weight, same size), so the scale keeps its hierarchy. Body text stays at
+        regular weight; preference titles (listItem) are a title role and take BodyLarge.Emphasized. Applied before ThemeOverlay.OneUI so One
+        UI's values win when both are on.
+    -->
+    <!-- Expressive controls preview: View progress indicators draw the M3 Expressive wave. -->
+    <style name="ThemeOverlay.Expressive.Progress" parent="">
+        <item name="linearProgressIndicatorStyle">@style/Widget.Material3Expressive.LinearProgressIndicator.Wavy</item>
+        <item name="circularProgressIndicatorStyle">@style/Widget.Material3Expressive.CircularProgressIndicator.Wavy</item>
+    </style>
+
+    <style name="ThemeOverlay.Typography.Bold" parent="">
+        <item name="textAppearanceDisplayLarge">@style/TextAppearance.Material3.DisplayLarge.Emphasized</item>
+        <item name="textAppearanceDisplayMedium">@style/TextAppearance.Material3.DisplayMedium.Emphasized</item>
+        <item name="textAppearanceDisplaySmall">@style/TextAppearance.Material3.DisplaySmall.Emphasized</item>
+        <item name="textAppearanceHeadlineLarge">@style/TextAppearance.Material3.HeadlineLarge.Emphasized</item>
+        <item name="textAppearanceHeadlineMedium">@style/TextAppearance.Material3.HeadlineMedium.Emphasized</item>
+        <item name="textAppearanceHeadlineSmall">@style/TextAppearance.Material3.HeadlineSmall.Emphasized</item>
+        <item name="textAppearanceTitleLarge">@style/TextAppearance.Material3.TitleLarge.Emphasized</item>
+        <item name="textAppearanceTitleMedium">@style/TextAppearance.Material3.TitleMedium.Emphasized</item>
+        <item name="textAppearanceTitleSmall">@style/TextAppearance.Material3.TitleSmall.Emphasized</item>
+        <item name="textAppearanceLabelLarge">@style/TextAppearance.Material3.LabelLarge.Emphasized</item>
+        <item name="textAppearanceLabelMedium">@style/TextAppearance.Material3.LabelMedium.Emphasized</item>
+        <item name="textAppearanceLabelSmall">@style/TextAppearance.Material3.LabelSmall.Emphasized</item>
+        <item name="android:textAppearanceListItem">@style/TextAppearance.Material3.BodyLarge.Emphasized</item>
+        <item name="preferenceCategoryTitleTextAppearance">@style/TextAppearance.OneUI.CategoryTitle</item>
+    </style>
+
+    <!--
+        Corner Rounding overrides (settings key "corner_rounding_override").
+        Each overlay only patches shapeAppearanceCornerExtraLarge — cards, bottom sheets, and
+        dialogs use the chosen size while smaller corner tokens stay proportional to the active
+        shape_style. "default" (32dp) = ThemeOverlay.Shape.Modern's ExtraLarge already applied,
+        no extra overlay needed. "system" = no overlay, base M3/M3Expressive tokens used.
+    -->
+    <style name="ShapeAppearance.CornerRounding.Compact.ExtraLarge" parent="ShapeAppearance.Material3.Corner.ExtraLarge">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">8dp</item>
+    </style>
+    <style name="ThemeOverlay.CornerRounding.Compact" parent="">
+        <item name="shapeAppearanceCornerExtraLarge">@style/ShapeAppearance.CornerRounding.Compact.ExtraLarge</item>
+    </style>
+
+    <style name="ShapeAppearance.CornerRounding.Subtle.ExtraLarge" parent="ShapeAppearance.Material3.Corner.ExtraLarge">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">14dp</item>
+    </style>
+    <style name="ThemeOverlay.CornerRounding.Subtle" parent="">
+        <item name="shapeAppearanceCornerExtraLarge">@style/ShapeAppearance.CornerRounding.Subtle.ExtraLarge</item>
+    </style>
+
+    <style name="ShapeAppearance.CornerRounding.Gentle.ExtraLarge" parent="ShapeAppearance.Material3.Corner.ExtraLarge">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">20dp</item>
+    </style>
+    <style name="ThemeOverlay.CornerRounding.Gentle" parent="">
+        <item name="shapeAppearanceCornerExtraLarge">@style/ShapeAppearance.CornerRounding.Gentle.ExtraLarge</item>
+    </style>
+
+    <style name="ShapeAppearance.CornerRounding.Moderate.ExtraLarge" parent="ShapeAppearance.Material3.Corner.ExtraLarge">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">24dp</item>
+    </style>
+    <style name="ThemeOverlay.CornerRounding.Moderate" parent="">
+        <item name="shapeAppearanceCornerExtraLarge">@style/ShapeAppearance.CornerRounding.Moderate.ExtraLarge</item>
+    </style>
+
+    <style name="ShapeAppearance.CornerRounding.Standard.ExtraLarge" parent="ShapeAppearance.Material3.Corner.ExtraLarge">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">28dp</item>
+    </style>
+    <style name="ThemeOverlay.CornerRounding.Standard" parent="">
+        <item name="shapeAppearanceCornerExtraLarge">@style/ShapeAppearance.CornerRounding.Standard.ExtraLarge</item>
+    </style>
+
+    <style name="ShapeAppearance.CornerRounding.Large.ExtraLarge" parent="ShapeAppearance.Material3.Corner.ExtraLarge">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">36dp</item>
+    </style>
+    <style name="ThemeOverlay.CornerRounding.Large" parent="">
+        <item name="shapeAppearanceCornerExtraLarge">@style/ShapeAppearance.CornerRounding.Large.ExtraLarge</item>
+    </style>
+
+    <style name="ShapeAppearance.CornerRounding.Expanded.ExtraLarge" parent="ShapeAppearance.Material3.Corner.ExtraLarge">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">40dp</item>
+    </style>
+    <style name="ThemeOverlay.CornerRounding.Expanded" parent="">
+        <item name="shapeAppearanceCornerExtraLarge">@style/ShapeAppearance.CornerRounding.Expanded.ExtraLarge</item>
+    </style>
+
+    <style name="ShapeAppearance.CornerRounding.Maximum.ExtraLarge" parent="ShapeAppearance.Material3.Corner.ExtraLarge">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">44dp</item>
+    </style>
+    <style name="ThemeOverlay.CornerRounding.Maximum" parent="">
+        <item name="shapeAppearanceCornerExtraLarge">@style/ShapeAppearance.CornerRounding.Maximum.ExtraLarge</item>
+    </style>
+
+    <style name="ShapeAppearance.CornerRounding.Ultra.ExtraLarge" parent="ShapeAppearance.Material3.Corner.ExtraLarge">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">52dp</item>
+    </style>
+    <style name="ThemeOverlay.CornerRounding.Ultra" parent="">
+        <item name="shapeAppearanceCornerExtraLarge">@style/ShapeAppearance.CornerRounding.Ultra.ExtraLarge</item>
+    </style>
+
+    <!-- Default Home screen card shape: preserves default 28dp roundedness unless override is toggled on -->
+    <style name="ShapeAppearance.HomeCard.ExtraLarge" parent="ShapeAppearance.Material3.Corner.ExtraLarge">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">28dp</item>
+    </style>
+
+    <!-- "Expressive animations" off: MDC components move on the Standard springs (no bounce)
+         instead of the Expressive ones the base theme sets. -->
+    <style name="ThemeOverlay.Motion.Standard" parent="" tools:ignore="PrivateResource">
+        <item name="motionSpringFastSpatial">@style/Motion.Material3.Spring.Standard.Fast.Spatial</item>
+        <item name="motionSpringFastEffects">@style/Motion.Material3.Spring.Standard.Fast.Effects</item>
+        <item name="motionSpringDefaultSpatial">@style/Motion.Material3.Spring.Standard.Default.Spatial</item>
+        <item name="motionSpringDefaultEffects">@style/Motion.Material3.Spring.Standard.Default.Effects</item>
+        <item name="motionSpringSlowSpatial">@style/Motion.Material3.Spring.Standard.Slow.Spatial</item>
+        <item name="motionSpringSlowEffects">@style/Motion.Material3.Spring.Standard.Slow.Effects</item>
+    </style>
 
 </resources>

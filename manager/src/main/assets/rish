@@ -7,23 +7,50 @@ if [ ! -f "$DEX" ]; then
   exit 1
 fi
 
-if [ $(getprop ro.build.version.sdk) -ge 34 ]; then
-  if [ -w $DEX ]; then
-    echo "On Android 14+, app_process cannot load writable dex."
-    echo "Attempting to remove the write permission..."
-    chmod 400 $DEX
+if [ $(getprop ro.build.version.sdk 2>/dev/null || echo 0) -ge 34 ]; then
+  if [ -w "$DEX" ]; then
+    chmod 444 "$DEX" 2>/dev/null || chmod a-w "$DEX" 2>/dev/null
   fi
-  if [ -w $DEX ]; then
-    echo "Cannot remove the write permission of $DEX."
-    echo "You can copy to file to terminal app's private directory (/data/data/<package>, so that remove write permission is possible"
-    exit 1
+  if [ -w "$DEX" ]; then
+    # File is on a filesystem where chmod a-w is ineffective (e.g. FUSE/sdcard).
+    # Transparently cache a read-only copy in TMPDIR or /data/local/tmp.
+    _CACHED_DEX="${TMPDIR:-/data/local/tmp}/.rish_shizuku_$(id -u 2>/dev/null || echo 0).dex"
+    if [ ! -f "$_CACHED_DEX" ] || [ "$DEX" -nt "$_CACHED_DEX" ]; then
+      cp -f "$DEX" "$_CACHED_DEX" 2>/dev/null
+      chmod 400 "$_CACHED_DEX" 2>/dev/null || chmod 444 "$_CACHED_DEX" 2>/dev/null || chmod a-w "$_CACHED_DEX" 2>/dev/null
+    fi
+    if [ -f "$_CACHED_DEX" ] && [ ! -w "$_CACHED_DEX" ]; then
+      DEX="$_CACHED_DEX"
+    else
+      echo "Cannot remove write permission of $DEX."
+      echo "Copy the file to the terminal app's private directory (/data/data/<package>) so write permissions can be removed."
+      exit 1
+    fi
   fi
 fi
 
-# Replace "PKG" with the application id of your terminal app
-[ -z "$RISH_APPLICATION_ID" ] && export RISH_APPLICATION_ID="PKG"
+# Sanitize dynamic loader to prevent cross-UID crashes in ADB mode
+unset LD_PRELOAD
 
-# Set SHIZUKU_TOKEN if you have authentication enabled in Shizuku app
-# [ -z "$SHIZUKU_TOKEN" ] && export SHIZUKU_TOKEN="YOUR_TOKEN_HERE"
+# Determine calling application ID
+if [ -z "$RISH_APPLICATION_ID" ]; then
+  if [ -n "$TERMUX_VERSION" ] || [ -n "$TERMUX_APP_PID" ]; then
+    export RISH_APPLICATION_ID="com.termux"
+  fi
+fi
 
-/system/bin/app_process -Djava.class.path="$DEX" /system/bin --nice-name=rish rikka.shizuku.shell.ShizukuShellLoader "$@"
+if [ -z "$RISH_APPLICATION_ID" ]; then
+  _pid=$PPID
+  _i=0
+  while [ -n "$_pid" ] && [ "$_pid" != "0" ] && [ "$_i" -lt 8 ]; do
+    _name=$(cat "/proc/$_pid/cmdline" 2>/dev/null | tr '\0' '\n' | head -n 1 | sed 's/:.*//')
+    case "$_name" in
+      */*) : ;;
+      *.*) export RISH_APPLICATION_ID="$_name"; break ;;
+    esac
+    _pid=$(grep -a '^PPid:' "/proc/$_pid/status" 2>/dev/null | sed 's/[^0-9]//g')
+    _i=$((_i + 1))
+  done
+fi
+
+exec /system/bin/app_process -Djava.class.path="$DEX" /system/bin --nice-name=rish rikka.shizuku.shell.ShizukuShellLoader "$@"

@@ -1,27 +1,28 @@
 package af.shizuku.manager.adb
 
 import android.content.Context
-import android.content.Intent
 import android.content.SharedPreferences
-import android.util.Base64
 import rikka.shizuku.Shizuku
 import rikka.shizuku.ShizukuRemoteProcess
 import timber.log.Timber
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.net.Socket
-import java.security.Signature
-import java.security.interfaces.RSAPublicKey
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
 class FakeAdbClientHandler(
     private val context: Context,
-    private val socket: Socket
+    private val socket: Socket,
 ) {
     companion object {
         private const val TAG = "FakeAdbClient"
         private const val PREFS_NAME = "fake_adb_keys"
+        private const val MAX_ADB_PAYLOAD_SIZE = 16 * 1024 * 1024 // 16MB, well above real adb's ~1MB max payload
+
+        // Until it's authenticated a client must keep talking: a silent socket is dropped.
+        private const val AUTH_READ_TIMEOUT_MS = 30_000
+        private const val MAX_SIGNATURE_ATTEMPTS = 10
 
         // Multiplexing
         private val localIdCounter = AtomicInteger(1)
@@ -36,10 +37,11 @@ class FakeAdbClientHandler(
     private val activeProcesses = ConcurrentHashMap<Int, ShizukuRemoteProcess>()
 
     fun loop() {
+        socket.soTimeout = AUTH_READ_TIMEOUT_MS
         // Wait for CNXN
         var msg = readMessage()
         if (msg.command != AdbProtocol.A_CNXN) {
-            Timber.tag(TAG).e("Expected CNXN, got ${msg.command}")
+            Timber.tag(TAG).w("Expected CNXN, got ${msg.command}")
             return
         }
 
@@ -49,11 +51,20 @@ class FakeAdbClientHandler(
         writeMessage(AdbMessage(AdbProtocol.A_AUTH, AdbProtocol.ADB_AUTH_TOKEN, 0, token))
 
         var authenticated = false
+        var signatureAttempts = 0
         while (!authenticated) {
             msg = readMessage()
             if (msg.command == AdbProtocol.A_AUTH) {
                 if (msg.arg0 == AdbProtocol.ADB_AUTH_SIGNATURE) {
-                    val signature = msg.data!!
+                    val signature =
+                        msg.data ?: run {
+                            Timber.tag(TAG).w("AUTH_SIGNATURE with null data — ignoring")
+                            continue
+                        }
+                    if (++signatureAttempts > MAX_SIGNATURE_ATTEMPTS) {
+                        Timber.tag(TAG).w("Too many signature attempts; closing")
+                        return
+                    }
                     if (verifySignature(token, signature)) {
                         authenticated = true
                         writeMessage(AdbMessage(AdbProtocol.A_CNXN, AdbProtocol.A_VERSION, AdbProtocol.A_MAXDATA, "device::"))
@@ -63,23 +74,24 @@ class FakeAdbClientHandler(
                         writeMessage(AdbMessage(AdbProtocol.A_AUTH, AdbProtocol.ADB_AUTH_TOKEN, 0, token))
                     }
                 } else if (msg.arg0 == AdbProtocol.ADB_AUTH_RSAPUBLICKEY) {
-                    val pubKeyStr = String(msg.data!!).trimEnd('\u0000')
-                    Timber.tag(TAG).i("Received public key: $pubKeyStr")
+                    val rawKeyData =
+                        msg.data ?: run {
+                            Timber.tag(TAG).w("AUTH_RSAPUBLICKEY with null data — ignoring")
+                            continue
+                        }
+                    val pubKeyStr = String(rawKeyData).trimEnd('\u0000')
 
-                    if (isKeyAuthorized(pubKeyStr)) {
+                    // Always ask. A public key isn't a secret, so being sent one that's already
+                    // trusted proves nothing; a client holding the private key signs the token
+                    // above instead and never reaches this branch.
+                    val allowed = promptUserForPairingBlocking(pubKeyStr)
+                    if (allowed) {
+                        authorizeKey(pubKeyStr)
                         authenticated = true
                         writeMessage(AdbMessage(AdbProtocol.A_CNXN, AdbProtocol.A_VERSION, AdbProtocol.A_MAXDATA, "device::"))
                     } else {
-                        // Prompt user
-                        val allowed = promptUserForPairingBlocking(pubKeyStr)
-                        if (allowed) {
-                            authorizeKey(pubKeyStr)
-                            authenticated = true
-                            writeMessage(AdbMessage(AdbProtocol.A_CNXN, AdbProtocol.A_VERSION, AdbProtocol.A_MAXDATA, "device::"))
-                        } else {
-                            Timber.tag(TAG).w("User denied pairing for key: $pubKeyStr")
-                            return
-                        }
+                        Timber.tag(TAG).w("User denied pairing for key ${FakeAdbPairingActivity.fingerprint(pubKeyStr)}")
+                        return
                     }
                 }
             } else {
@@ -89,28 +101,37 @@ class FakeAdbClientHandler(
         }
 
         Timber.tag(TAG).i("Client authenticated. Entering multiplex loop.")
+        // Shell sessions can sit idle; only the handshake is time-limited.
+        socket.soTimeout = 0
 
         while (true) {
             msg = readMessage()
             when (msg.command) {
                 AdbProtocol.A_OPEN -> {
                     val remoteId = msg.arg0
-                    val destination = String(msg.data!!).trimEnd('\u0000')
-                    if (destination.startsWith("shell:")) {
-                        val cmd = destination.substring(6)
-                        startShellProcess(remoteId, cmd)
-                    } else {
-                        Timber.tag(TAG).w("Unsupported destination: $destination")
+                    val rawData = msg.data
+                    if (rawData == null) {
+                        Timber.tag(TAG).w("A_OPEN with null data — closing channel")
                         writeMessage(AdbMessage(AdbProtocol.A_CLSE, 0, remoteId, ByteArray(0)))
+                    } else {
+                        val destination = String(rawData).trimEnd('\u0000')
+                        if (destination.startsWith("shell:")) {
+                            val cmd = destination.substring(6)
+                            startShellProcess(remoteId, cmd)
+                        } else {
+                            Timber.tag(TAG).w("Unsupported destination: $destination")
+                            writeMessage(AdbMessage(AdbProtocol.A_CLSE, 0, remoteId, ByteArray(0)))
+                        }
                     }
                 }
                 AdbProtocol.A_WRTE -> {
                     val localId = msg.arg0
                     val remoteId = msg.arg1
+                    val writeData = msg.data
                     val process = activeProcesses[localId]
-                    if (process != null) {
+                    if (process != null && writeData != null) {
                         try {
-                            process.outputStream.write(msg.data!!)
+                            process.outputStream.write(writeData)
                             process.outputStream.flush()
                             writeMessage(AdbMessage(AdbProtocol.A_OKAY, localId, remoteId, ByteArray(0)))
                         } catch (e: Exception) {
@@ -127,14 +148,21 @@ class FakeAdbClientHandler(
         }
     }
 
-    private fun startShellProcess(remoteId: Int, cmd: String) {
+    private fun startShellProcess(
+        remoteId: Int,
+        cmd: String,
+    ) {
         val localId = localIdCounter.getAndIncrement()
         try {
             // Acknowledge the OPEN
             writeMessage(AdbMessage(AdbProtocol.A_OKAY, localId, remoteId, ByteArray(0)))
 
             val commandArray = if (cmd.isEmpty()) arrayOf("sh") else arrayOf("sh", "-c", cmd)
-            val process = Shizuku.newProcess(commandArray, null, null)
+            // newProcess() is a Java platform type: null on some chipsets (e.g. MT6833) when the
+            // binder is alive but process spawn fails. Treat null the same as an exception.
+            val process =
+                Shizuku.newProcess(commandArray, null, null)
+                    ?: throw IllegalStateException("Shizuku.newProcess returned null")
             activeProcesses[localId] = process
 
             // Read stdout
@@ -150,7 +178,8 @@ class FakeAdbClientHandler(
                         // Actually, ADB requires us to wait for OKAY before sending another WRTE.
                         // We will just blast WRTEs for now (fake adb clients might not care).
                     }
-                } catch (e: Exception) {}
+                } catch (_: Exception) {
+                }
 
                 // Read stderr (optional, usually multiplexed in ADB but we can just blast it)
                 try {
@@ -159,54 +188,33 @@ class FakeAdbClientHandler(
                         if (r <= 0) break
                         writeMessage(AdbMessage(AdbProtocol.A_WRTE, localId, remoteId, buf.copyOf(r)))
                     }
-                } catch (e: Exception) {}
+                } catch (_: Exception) {
+                }
 
                 process.waitFor()
                 process.destroy()
                 activeProcesses.remove(localId)
                 writeMessage(AdbMessage(AdbProtocol.A_CLSE, localId, remoteId, ByteArray(0)))
-            }.start()
-
+            }.also { it.isDaemon = true }.start()
         } catch (e: Exception) {
             Timber.tag(TAG).e(e, "Failed to start shell process")
             writeMessage(AdbMessage(AdbProtocol.A_CLSE, localId, remoteId, ByteArray(0)))
         }
     }
 
-    private fun verifySignature(token: ByteArray, signature: ByteArray): Boolean {
+    private fun verifySignature(
+        token: ByteArray,
+        signature: ByteArray,
+    ): Boolean {
         val allKeys = prefs.getStringSet("keys", emptySet()) ?: emptySet()
         for (keyStr in allKeys) {
             try {
-                val pubKey = parseAdbPublicKey(keyStr)
-
-                // ADB's signature is a raw RSA encryption of a PKCS#1 padded token.
-                // It does NOT hash the token before signing. It treats the token as the hash.
-                val cipher = javax.crypto.Cipher.getInstance("RSA/ECB/NoPadding")
-                cipher.init(javax.crypto.Cipher.DECRYPT_MODE, pubKey)
-                val decrypted = cipher.doFinal(signature)
-
-                // Check if the decrypted payload ends with our exact token
-                var match = true
-                val offset = decrypted.size - token.size
-                if (offset < 0) continue
-
-                for (i in token.indices) {
-                    if (decrypted[offset + i] != token[i]) {
-                        match = false
-                        break
-                    }
-                }
-                if (match) return true
+                if (verifyAdbTokenSignature(parseAdbPublicKey(keyStr), token, signature)) return true
             } catch (e: Exception) {
                 Timber.tag(TAG).e(e, "Error verifying signature")
             }
         }
         return false
-    }
-
-    private fun isKeyAuthorized(pubKeyStr: String): Boolean {
-        val allKeys = prefs.getStringSet("keys", emptySet()) ?: emptySet()
-        return allKeys.contains(pubKeyStr)
     }
 
     private fun authorizeKey(pubKeyStr: String) {
@@ -225,7 +233,10 @@ class FakeAdbClientHandler(
     private fun readMessage(): AdbMessage {
         val header = ByteArray(24)
         inputStream.readFully(header)
-        val buf = java.nio.ByteBuffer.wrap(header).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        val buf =
+            java.nio.ByteBuffer
+                .wrap(header)
+                .order(java.nio.ByteOrder.LITTLE_ENDIAN)
         val command = buf.int
         val arg0 = buf.int
         val arg1 = buf.int
@@ -233,8 +244,32 @@ class FakeAdbClientHandler(
         val data_crc32 = buf.int
         val magic = buf.int
 
+        // Something other than an adb client (another app probing localhost ports with HTTP, for
+        // one) sent this. Checked before data_length, which would be garbage too.
+        if (magic != command.inv() ||
+            command !in
+            intArrayOf(
+                AdbProtocol.A_SYNC,
+                AdbProtocol.A_CNXN,
+                AdbProtocol.A_AUTH,
+                AdbProtocol.A_OPEN,
+                AdbProtocol.A_OKAY,
+                AdbProtocol.A_CLSE,
+                AdbProtocol.A_WRTE,
+                AdbProtocol.A_STLS,
+            )
+        ) {
+            throw NonAdbPeerException()
+        }
+
         var data: ByteArray? = null
         if (data_length > 0) {
+            // data_length comes straight off the wire before CRC/magic are verified, so a
+            // corrupt or hostile peer can claim an arbitrary size here; without a cap this
+            // allocates unboundedly and OOMs the process (Sentry SHIZUKUPLUS-8F, 825MB alloc).
+            if (data_length > MAX_ADB_PAYLOAD_SIZE) {
+                throw java.io.IOException("ADB message data_length $data_length exceeds max $MAX_ADB_PAYLOAD_SIZE")
+            }
             data = ByteArray(data_length)
             inputStream.readFully(data)
         }
@@ -248,3 +283,26 @@ class FakeAdbClientHandler(
         }
     }
 }
+
+/** The peer on the proxy port doesn't speak adb. Expected; not worth an error report. */
+internal class NonAdbPeerException : java.io.IOException("Peer is not an adb client")
+
+// adb signs the token as if it were a SHA-1 digest: PKCS#1 v1.5 over DigestInfo(SHA-1) || token
+// (the same block AdbKey.sign builds by hand).
+private val SHA1_DIGEST_INFO_PREFIX =
+    byteArrayOf(0x30, 0x21, 0x30, 0x09, 0x06, 0x05, 0x2b, 0x0e, 0x03, 0x02, 0x1a, 0x05, 0x00, 0x04, 0x14)
+
+/** Checks the whole PKCS#1 block (padding and DigestInfo), not just that it ends with the token. */
+internal fun verifyAdbTokenSignature(
+    publicKey: java.security.PublicKey,
+    token: ByteArray,
+    signature: ByteArray,
+): Boolean =
+    runCatching {
+        java.security.Signature.getInstance("NONEwithRSA").run {
+            initVerify(publicKey)
+            update(SHA1_DIGEST_INFO_PREFIX)
+            update(token)
+            verify(signature)
+        }
+    }.getOrDefault(false)

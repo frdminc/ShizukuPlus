@@ -1,46 +1,138 @@
 package af.shizuku.manager.utils
 
 import android.content.Context
-import timber.log.Timber
 import java.io.File
 import java.io.PrintWriter
 import java.io.StringWriter
 import java.text.SimpleDateFormat
 import java.util.*
 
-class CrashHandler(private val context: Context, private val defaultHandler: Thread.UncaughtExceptionHandler?) : Thread.UncaughtExceptionHandler {
+/** A crash kept in the history, for picking which ones go into a manual report. */
+data class LoggedCrash(
+    val file: File,
+    val timestamp: Long,
+    val exception: String,
+)
 
+class CrashHandler(
+    private val context: Context,
+    private val defaultHandler: Thread.UncaughtExceptionHandler?,
+) : Thread.UncaughtExceptionHandler {
     companion object {
         private const val CRASH_FILE_NAME = "last_crash.txt"
+        private const val HISTORY_DIR = "crash_history"
+        private const val HISTORY_MAX = 10
 
-        fun getCrashFile(context: Context): File? {
-            val storageContext = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N) {
-                context.createDeviceProtectedStorageContext()
-            } else {
-                context
+        private fun historyDir(context: Context): File {
+            val base =
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N) {
+                    context.createDeviceProtectedStorageContext()
+                } else {
+                    context.applicationContext
+                }
+            return File(base.filesDir, HISTORY_DIR)
+        }
+
+        /** The last [HISTORY_MAX] crashes, newest first. last_crash.txt alone only held the latest. */
+        fun getCrashHistory(context: Context): List<LoggedCrash> {
+            val files = historyDir(context).listFiles { f -> f.name.startsWith("crash_") && f.name.endsWith(".txt") } ?: return emptyList()
+            return files
+                .mapNotNull { file ->
+                    val time =
+                        file.name
+                            .removePrefix("crash_")
+                            .removeSuffix(".txt")
+                            .toLongOrNull() ?: return@mapNotNull null
+                    val exception =
+                        try {
+                            file.useLines { lines -> lines.firstOrNull { it.startsWith("Exception: ") }?.removePrefix("Exception: ") }
+                        } catch (_: Exception) {
+                            null
+                        }
+                    LoggedCrash(file, time, exception?.substringAfterLast('.') ?: "?")
+                }.sortedByDescending { it.timestamp }
+        }
+
+        fun getCrashFile(
+            context: Context,
+            checkExistingOnly: Boolean = false,
+        ): File? {
+            val candidates =
+                buildList {
+                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N) {
+                        add(context.createDeviceProtectedStorageContext())
+                    }
+                    add(context.applicationContext)
+                }
+            for (ctx in candidates) {
+                val dir = ctx.cacheDir ?: ctx.filesDir ?: continue
+                if (!dir.exists()) {
+                    dir.mkdirs()
+                }
+                if (dir.exists()) {
+                    val file = File(dir, CRASH_FILE_NAME)
+                    if (!checkExistingOnly || file.exists()) {
+                        return file
+                    }
+                }
             }
-            val dir = storageContext.cacheDir ?: storageContext.filesDir
-            if (dir == null) return null
-            return File(dir, CRASH_FILE_NAME)
+            return null
+        }
+
+        /**
+         * Adds the Sentry event id to the crash just saved (last_crash.txt and the newest history
+         * entry, if written in the last minute). The sync script maps it to the Sentry issue.
+         */
+        fun noteSentryEvent(
+            context: Context,
+            eventId: String,
+        ) {
+            val line = "Sentry event: $eventId\n"
+            val recent = System.currentTimeMillis() - 60_000
+            try {
+                getCrashFile(context, checkExistingOnly = true)
+                    ?.takeIf { it.lastModified() >= recent }
+                    ?.appendText(line)
+                getCrashHistory(context)
+                    .firstOrNull()
+                    ?.takeIf { it.timestamp >= recent }
+                    ?.file
+                    ?.appendText(line)
+            } catch (e: Exception) {
+                android.util.Log.w("CrashHandler", "Couldn't note Sentry event: ${e.message}")
+            }
         }
 
         fun getLastCrashReport(context: Context): String? {
-            val file = getCrashFile(context) ?: return null
+            val file = getCrashFile(context, checkExistingOnly = true) ?: return null
             if (!file.exists()) return null
             return try {
                 file.readText()
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 null
             }
         }
 
         fun clearLastCrash(context: Context) {
-            val file = getCrashFile(context) ?: return
-            if (file.exists()) file.delete()
+            val candidates =
+                buildList {
+                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N) {
+                        add(context.createDeviceProtectedStorageContext())
+                    }
+                    add(context.applicationContext)
+                }
+            for (ctx in candidates) {
+                val dir = ctx.cacheDir ?: ctx.filesDir ?: continue
+                val file = File(dir, CRASH_FILE_NAME)
+                if (file.exists()) file.delete()
+            }
         }
     }
 
-    override fun uncaughtException(thread: Thread, throwable: Throwable) {
+    override fun uncaughtException(
+        thread: Thread,
+        throwable: Throwable,
+    ) {
         try {
             saveCrashReport(thread, throwable)
         } catch (e: Exception) {
@@ -53,7 +145,10 @@ class CrashHandler(private val context: Context, private val defaultHandler: Thr
         defaultHandler?.uncaughtException(thread, throwable)
     }
 
-    private fun saveCrashReport(thread: Thread, throwable: Throwable) {
+    private fun saveCrashReport(
+        thread: Thread,
+        throwable: Throwable,
+    ) {
         val sw = StringWriter()
         val pw = PrintWriter(sw)
         throwable.printStackTrace(pw)
@@ -86,6 +181,16 @@ class CrashHandler(private val context: Context, private val defaultHandler: Thr
             file.writeText(report.toString())
         } catch (e: Exception) {
             android.util.Log.w("CrashHandler", "Error writing crash file: ${e.message}")
+        }
+
+        try {
+            val dir = historyDir(context)
+            if (dir.isDirectory || dir.mkdirs()) {
+                File(dir, "crash_${System.currentTimeMillis()}.txt").writeText(report.toString())
+                getCrashHistory(context).drop(HISTORY_MAX).forEach { it.file.delete() }
+            }
+        } catch (e: Exception) {
+            android.util.Log.w("CrashHandler", "Error writing crash history: ${e.message}")
         }
     }
 }

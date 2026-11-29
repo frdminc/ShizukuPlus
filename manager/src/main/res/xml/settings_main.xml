@@ -2,69 +2,64 @@
 <PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto">
 
-    <PreferenceCategory android:title="Capabilities">
+    <af.shizuku.manager.settings.StatusBannerPreference
+        android:key="status_at_a_glance"
+        android:title="@string/settings_status_banner_title"
+        android:icon="@drawable/ic_server_ok_24" />
 
-        <af.shizuku.manager.settings.PlusNavPreference
-            android:key="nav_shizuku_plus"
-            android:title="Feature Hub"
-            android:summary="Manage exclusive Plus capabilities"
-            android:icon="@drawable/ic_bolt_24"
-            android:fragment="af.shizuku.manager.settings.ShizukuPlusSettingsFragment" />
-
-        <af.shizuku.manager.settings.PlusNavPreference
-            android:key="nav_root_integration"
-            android:title="Root &amp; Compatibility"
-            android:summary="ADB connection, SU bridge, rootless integration, and stock Shizuku compatibility"
-            android:icon="@drawable/ic_shield_24"
-            android:fragment="af.shizuku.manager.settings.RootIntegrationSettingsFragment" />
-
-    </PreferenceCategory>
-
-    <PreferenceCategory android:title="Personalization">
+    <af.shizuku.manager.settings.CollapsiblePreferenceCategory
+        android:title="@string/settings_main_category_personalization"
+        android:icon="@drawable/ic_palette_24"
+        app:collapsible="false">
 
         <Preference
             android:key="nav_personalization"
-            android:title="Appearance"
-            android:summary="Theme, shapes, icons, motion, home layout, and language"
+            android:title="@string/settings_category_appearance"
+            android:summary="@string/settings_main_nav_appearance_summary"
             android:icon="@drawable/ic_palette_24"
             android:fragment="af.shizuku.manager.settings.PersonalizationSettingsFragment" />
 
-        <Preference
-            android:key="nav_app_management"
-            android:title="App Interactions"
-            android:summary="Gestures, long-press actions, and install verification"
-            android:icon="@drawable/ic_devices_24"
-            android:fragment="af.shizuku.manager.settings.AppManagementSettingsFragment" />
+    </af.shizuku.manager.settings.CollapsiblePreferenceCategory>
 
-    </PreferenceCategory>
-
-    <PreferenceCategory android:title="System">
+    <af.shizuku.manager.settings.CollapsiblePreferenceCategory
+        android:title="@string/settings_main_category_system"
+        android:icon="@drawable/ic_settings_suggest_24"
+        app:collapsible="false">
 
         <Preference
             android:key="nav_behavior"
-            android:title="Startup &amp; Behavior"
-            android:summary="Boot options, watchdog, network, and activity status"
-            android:icon="@drawable/ic_settings_suggest_24"
+            android:title="@string/settings_main_nav_startup_behavior_title"
+            android:summary="@string/settings_main_nav_startup_behavior_summary"
+            android:icon="@drawable/ic_power_settings_new_24"
             android:fragment="af.shizuku.manager.settings.BehaviorSettingsFragment" />
+
+        <af.shizuku.manager.settings.PlusNavPreference
+            android:key="nav_root_integration"
+            android:title="@string/settings_main_nav_root_compat_title"
+            android:summary="@string/settings_main_nav_root_compat_summary"
+            android:icon="@drawable/ic_shield_24"
+            android:fragment="af.shizuku.manager.settings.RootIntegrationSettingsFragment" />
+
+        <Preference
+            android:key="nav_experimental"
+            android:title="@string/settings_experimental_title"
+            android:summary="@string/settings_experimental_summary"
+            android:icon="@drawable/ic_science_24"
+            android:fragment="af.shizuku.manager.settings.ExperimentalSettingsFragment" />
 
         <Preference
             android:key="nav_advanced"
-            android:title="Advanced &amp; Diagnostics"
-            android:summary="Logs, ADB tools, and troubleshooting"
-            android:icon="@drawable/ic_terminal_24"
+            android:title="@string/settings_main_nav_advanced_diagnostics_title"
+            android:summary="@string/settings_main_nav_advanced_diagnostics_summary"
+            android:icon="@drawable/ic_medical_services_24"
             android:fragment="af.shizuku.manager.settings.AdvancedSettingsFragment" />
-
-    </PreferenceCategory>
-
-    <PreferenceCategory android:title="About">
 
         <Preference
             android:key="nav_about"
-            android:title="About"
-            android:summary="Version, licenses, and updates"
+            android:title="@string/settings_about"
+            android:summary="@string/settings_main_nav_about_summary"
             android:icon="@drawable/ic_info_24"
             android:fragment="af.shizuku.manager.settings.AboutSettingsFragment" />
 
-    </PreferenceCategory>
-
+    </af.shizuku.manager.settings.CollapsiblePreferenceCategory>
 </PreferenceScreen>

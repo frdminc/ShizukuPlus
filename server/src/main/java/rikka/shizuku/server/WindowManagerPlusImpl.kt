@@ -1,11 +1,16 @@
 package rikka.shizuku.server
 
 import android.graphics.Rect
+import android.os.Binder
 import android.os.Bundle
 import android.os.IBinder
 import android.os.ServiceManager
 import android.util.Log
 import af.shizuku.server.IWindowManagerPlus
+import af.shizuku.common.util.UserHandleCompat
+import rikka.hidden.compat.ActivityManagerApis
+import rikka.shizuku.server.api.IContentProviderUtils
+import rikka.shizuku.server.util.ShellExecutor
 
 /**
  * Implementation of WindowManagerPlus using Android's window management APIs.
@@ -24,6 +29,30 @@ class WindowManagerPlusImpl : IWindowManagerPlus.Stub() {
         private const val TASK_SERVICE_NAME = "task"
         private const val WINDOW_SERVICE_NAME = "window"
         private const val ACTIVITY_TASK_SERVICE_NAME = "activity_task"
+    }
+
+    private fun callingUserId() = UserHandleCompat.getUserId(Binder.getCallingUid())
+
+    /**
+     * Write a system setting via the settings ContentProvider — works at shell UID
+     * without exec() on all API levels and on Samsung SELinux-restricted builds.
+     * [namespace] must be one of "global", "secure", or "system".
+     */
+    private fun putSetting(namespace: String, key: String, value: String): Boolean {
+        return try {
+            val userId = callingUserId()
+            val provider = ActivityManagerApis.getContentProviderExternal(
+                "settings", userId, null, "com.android.shell"
+            ) ?: return false
+            val extras = Bundle().apply { putString("value", value) }
+            IContentProviderUtils.callCompat(
+                provider, null, "settings", "PUT_$namespace", key, extras
+            )
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "putSetting $namespace/$key failed", e)
+            false
+        }
     }
 
     /**
@@ -62,13 +91,32 @@ class WindowManagerPlusImpl : IWindowManagerPlus.Stub() {
                 }
             }
 
-            // Fallback: Use settings command
-            val value = if (enabled) "1" else "0"
-            val process = Runtime.getRuntime().exec(
-                arrayOf("settings", "put", "global", "force_resizable_activities", value)
-            )
-            process.waitFor()
-            Log.d(TAG, "Set force_resizable_activities setting to $value")
+            // Per-package Android 12+ CompatChange override (#635)
+            var compatApplied = false
+            if (rikka.shizuku.server.util.InputValidationUtils.isValidPackageName(packageName)) {
+                val action = if (enabled) "enable" else "reset"
+                // --no-kill: am compat force-stops the app by default, and the manager replays
+                // this for every saved package on each Plus settings sync. The override persists
+                // and applies on the app's next launch.
+                // FORCE_RESIZE_APP (174042936) is overridable, so shell may set it for
+                // non-debuggable apps on user builds. (There is no ALLOW_RESIZEABLE_ACTIVITY
+                // change: am compat rejects that name, verified on Android 16.)
+                compatApplied = ShellExecutor.execBool("am", "compat", action, "--no-kill", "FORCE_RESIZE_APP", packageName)
+            }
+            if (compatApplied) {
+                Log.d(TAG, "Applied per-app resize compat override for $packageName: $enabled")
+                return
+            }
+
+            // Last resort when no per-app override works: the device-wide developer option.
+            // Only ever switch it on. Writing 0 from a per-app toggle would also turn it off for
+            // every other app, and for a user who enabled it in Developer options themselves.
+            if (enabled) {
+                putSetting("global", "force_resizable_activities", "1")
+                Log.d(TAG, "Per-app resize override unavailable; set global force_resizable_activities=1")
+            } else {
+                Log.d(TAG, "Per-app resize override unavailable; leaving global force_resizable_activities as is")
+            }
         } catch (e: Exception) {
             Log.e(TAG, "Failed to set force resizable for $packageName", e)
         }
@@ -120,10 +168,7 @@ class WindowManagerPlusImpl : IWindowManagerPlus.Stub() {
 
             // Fallback: Use am command
             if (region != null) {
-                val process = Runtime.getRuntime().exec(
-                    arrayOf("am", "task", "lock", taskId.toString())
-                )
-                process.waitFor()
+                ShellExecutor.execBool("am", "task", "lock", taskId.toString())
                 Log.d(TAG, "Locked task $taskId using am command")
             }
         } catch (e: Exception) {
@@ -202,31 +247,12 @@ class WindowManagerPlusImpl : IWindowManagerPlus.Stub() {
 
         Log.d(TAG, "Configuring bubble bar: position=$position, visibility=$visibility, size=$size")
 
-        try {
-            // Store bubble bar settings in secure settings
-            val process = Runtime.getRuntime().exec(
-                arrayOf("settings", "put", "secure", "bubble_bar_position", position)
-            )
-            process.waitFor()
+        // Write via ContentProvider — works at shell UID on Samsung SELinux builds
+        putSetting("secure", "bubble_bar_position", position)
+        settings?.getString("visibility")?.let { vis -> putSetting("secure", "bubble_bar_visibility", vis) }
+        settings?.getString("size")?.let { sz -> putSetting("secure", "bubble_bar_size", sz) }
 
-            settings?.getString("visibility")?.let { vis ->
-                val proc = Runtime.getRuntime().exec(
-                    arrayOf("settings", "put", "secure", "bubble_bar_visibility", vis)
-                )
-                proc.waitFor()
-            }
-
-            settings?.getString("size")?.let { sz ->
-                val proc = Runtime.getRuntime().exec(
-                    arrayOf("settings", "put", "secure", "bubble_bar_size", sz)
-                )
-                proc.waitFor()
-            }
-
-            Log.d(TAG, "Bubble bar configuration saved")
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to configure bubble bar", e)
-        }
+        Log.d(TAG, "Bubble bar configuration saved")
     }
 
     /**
@@ -298,10 +324,7 @@ class WindowManagerPlusImpl : IWindowManagerPlus.Stub() {
 
             // Fallback: Try cmd window command (may not work on all devices)
             val state = if (enabled) "true" else "false"
-            val process = Runtime.getRuntime().exec(
-                arrayOf("cmd", "window", "set-always-on-top", taskId.toString(), state)
-            )
-            process.waitFor()
+            ShellExecutor.execBool("cmd", "window", "set-always-on-top", taskId.toString(), state)
             Log.d(TAG, "Executed cmd window command for always-on-top")
         } catch (e: Exception) {
             Log.e(TAG, "Failed to set always-on-top for task $taskId", e)
@@ -309,26 +332,17 @@ class WindowManagerPlusImpl : IWindowManagerPlus.Stub() {
     }
 
     override fun setImmersiveMode(enabled: Boolean) {
-        try {
-            val value = if (enabled) "full" else "none"
-            // Use 'policy' command if available, otherwise fallback to settings
-            Runtime.getRuntime().exec(arrayOf("settings", "put", "global", "policy_control", "immersive.full=*=$value")).waitFor()
-        } catch (e: Exception) {
-            // Ignore
-        }
+        // Write via ContentProvider — works at shell UID on Samsung SELinux builds
+        val value = if (enabled) "immersive.full=*" else "immersive.none=*"
+        putSetting("global", "policy_control", value)
     }
 
     override fun setDexHighRefreshRate(enabled: Boolean) {
-        try {
-            // Samsung DeX often locks to 60Hz. Bypassing SemRefreshRateManager via settings.
-            val value = if (enabled) "1" else "0"
-            Runtime.getRuntime().exec(arrayOf("settings", "put", "system", "min_refresh_rate", if (enabled) "120.0" else "60.0")).waitFor()
-            Runtime.getRuntime().exec(arrayOf("settings", "put", "system", "peak_refresh_rate", if (enabled) "120.0" else "60.0")).waitFor()
-            // Samsung specific DeX flag
-            Runtime.getRuntime().exec(arrayOf("settings", "put", "global", "dex_force_high_refresh_rate", value)).waitFor()
-        } catch (e: Exception) {
-            // Ignore
-        }
+        // Samsung DeX often locks to 60 Hz; bypass SemRefreshRateManager via settings ContentProvider
+        val rate = if (enabled) "120.0" else "60.0"
+        putSetting("system", "min_refresh_rate", rate)
+        putSetting("system", "peak_refresh_rate", rate)
+        putSetting("global", "dex_force_high_refresh_rate", if (enabled) "1" else "0")
     }
 
     /**

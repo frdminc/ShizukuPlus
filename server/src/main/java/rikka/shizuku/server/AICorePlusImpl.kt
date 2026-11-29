@@ -54,7 +54,7 @@ class AICorePlusImpl(
             val color = bitmap?.getPixel(0, 0) ?: Color.TRANSPARENT
             bitmap?.recycle()
             color
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             Color.TRANSPARENT
         }
     }
@@ -63,14 +63,11 @@ class AICorePlusImpl(
         if (!service.isPlusFeatureEnabled("ai_core_master") || !service.isPlusFeatureEnabled("npu_acceleration")) return null
         if (taskData == null) return null
         
-        try {
-            // android.provider.Settings.System.putInt(service.contentResolver, "processing_speed", 2)
-            val response = Bundle()
-            response.putBoolean("success", true)
-            return response
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to schedule NPU task", e)
-            return null
+        // Not implemented (#633): there is no public NPU-priority API, and this used to report
+        // success while doing nothing. Say so honestly so clients can fall back.
+        return Bundle().apply {
+            putBoolean("success", false)
+            putString("reason", "not_supported")
         }
     }
 
@@ -90,7 +87,7 @@ class AICorePlusImpl(
             val screenshotMethod = Class.forName("android.view.SurfaceControl")
                 .getMethod("screenshot", IBinder::class.java, Rect::class.java, Int::class.java, Int::class.java)
             screenshotMethod.invoke(null, displayToken, null, 0, 0) as? Bitmap
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             null
         }
     }
@@ -98,7 +95,7 @@ class AICorePlusImpl(
     override fun getSystemContext(): Bundle? {
         val bundle = Bundle()
         bundle.putString("ai_core_version", "2.0")
-        bundle.putBoolean("npu_available", true)
+        bundle.putBoolean("npu_available", false) // scheduleNPULoad is not supported, so don't advertise it
         bundle.putString("android_version", android.os.Build.VERSION.RELEASE)
         bundle.putInt("sdk_int", android.os.Build.VERSION.SDK_INT)
         return bundle
@@ -109,20 +106,29 @@ class AICorePlusImpl(
 
     private fun injectInput(cmd: String): Boolean {
         return try {
-            if (inputShellProcess == null) { // Simple alive check
-                try { inputShellProcess?.exitValue() } catch (e: IllegalThreadStateException) { /* Alive */ }
+            synchronized(this) {
+                if (inputShellProcess != null) { // If a process exists, check if it's still alive
+                    try {
+                        inputShellProcess!!.exitValue() // succeeds → process has died
+                        inputShellProcess = null
+                        inputShellWriter = null
+                    } catch (_: IllegalThreadStateException) { /* Still running */ }
+                }
+                if (inputShellProcess == null) {
+                    val proc = Runtime.getRuntime().exec("sh")
+                    inputShellProcess = proc
+                    inputShellWriter = java.io.OutputStreamWriter(proc.outputStream)
+                }
+                inputShellWriter?.write("$cmd\n")
+                inputShellWriter?.flush()
             }
-            if (inputShellProcess == null) {
-                inputShellProcess = Runtime.getRuntime().exec("sh")
-                inputShellWriter = java.io.OutputStreamWriter(inputShellProcess!!.outputStream)
-            }
-            inputShellWriter?.write("$cmd\n")
-            inputShellWriter?.flush()
             true
-        } catch (e: Exception) {
-            inputShellProcess?.destroy()
-            inputShellProcess = null
-            inputShellWriter = null
+        } catch (_: Exception) {
+            synchronized(this) {
+                inputShellProcess?.destroy()
+                inputShellProcess = null
+                inputShellWriter = null
+            }
             false
         }
     }
@@ -131,7 +137,7 @@ class AICorePlusImpl(
         if (!checkExperimental()) return false
         return try {
             automationBridge?.simulateTouch(p0, p1) ?: injectInput("input tap $p0 $p1")
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             false
         }
     }
@@ -140,7 +146,7 @@ class AICorePlusImpl(
         if (!checkExperimental()) return false
         return try {
             automationBridge?.simulateSwipe(p0, p1, p2, p3, p4) ?: injectInput("input swipe $p0 $p1 $p2 $p3 $p4")
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             false
         }
     }
@@ -148,9 +154,12 @@ class AICorePlusImpl(
     override fun simulateText(text: String?): Boolean {
         if (!checkExperimental() || text == null) return false
         return try {
-            val safeText = text.replace("'", "\\'").replace("\"", "\\\"")
-            automationBridge?.simulateText(text) ?: injectInput("input text '$safeText'")
-        } catch (e: Exception) {
+            // argv exec avoids the persistent `sh` pipe so untrusted text can't break out of shell quoting
+            automationBridge?.simulateText(text) ?: run {
+                Runtime.getRuntime().exec(arrayOf("input", "text", text)).waitFor()
+                true
+            }
+        } catch (_: Exception) {
             false
         }
     }
@@ -159,7 +168,7 @@ class AICorePlusImpl(
         if (!service.isPlusFeatureEnabled("ai_core_master") || !service.isPlusFeatureEnabled("native_window_crawler")) return ""
         return try {
             automationBridge?.windowHierarchy ?: ""
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             ""
         }
     }
@@ -181,7 +190,7 @@ class AICorePlusImpl(
             val displayTokenMethod = Class.forName("android.view.SurfaceControl")
                 .getMethod("getInternalDisplayToken")
             displayTokenMethod.invoke(null) as? IBinder
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             null
         }
     }

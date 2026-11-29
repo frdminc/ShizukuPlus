@@ -1,40 +1,167 @@
 #!/system/bin/sh
 
 # Shizuku+ SU Bridge (su wrapper)
-# Allows legacy root apps to function via Shizuku+ privileges.
-# Drop-in replacement for /system/bin/su for apps that support custom paths.
+# POSIX / Magisk / SuperSU Compatible
 
 BASEDIR=$(dirname "$0")
 
-# rish needs RISH_APPLICATION_ID to be a package that has Shizuku permission.
-export RISH_APPLICATION_ID="af.shizuku.plus.api"
+# Unset dynamic linker preload to avoid EACCES in cross-UID ADB mode
+unset LD_PRELOAD
 
-# If no arguments are provided, drop into an interactive rish shell
-if [ $# -eq 0 ]; then
-    exec sh "$BASEDIR/rish"
-fi
-
-# Handle common 'su -c' usage patterns
 COMMAND=""
+HAS_COMMAND=0
+PRESERVE_ENV=1
+
+# Helper function to single-quote escape an argument safely for /system/bin/sh
+escape_arg() {
+    printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
+}
+
 while [ $# -gt 0 ]; do
     case "$1" in
-        -c)
-            shift
-            COMMAND="$1"
+        -v|--version)
+            echo "26.4:MAGISKSU"
+            exit 0
+            ;;
+        -V)
+            echo "26400"
+            exit 0
+            ;;
+        -h|--help)
+            echo "usage: su [options] [-] [user [argument...]]"
+            echo ""
+            echo "Options:"
+            echo "  -c, --command <command>  pass command to shell"
+            echo "  -p, -m, --preserve-environment"
+            echo "                           preserve environment"
+            echo "  -s, --shell <shell>      specify shell"
+            echo "  -l, --login              simulate a login shell"
+            echo "  -v, --version            display version number and exit"
+            echo "  -V                       display version code and exit"
+            echo "  -M, -mm, --mount-master  run in global mount namespace"
+            exit 0
+            ;;
+        -p|-m|--preserve-environment)
+            PRESERVE_ENV=1
             shift
             ;;
-        *)
-            # Ignore other flags (like -s, --user, etc) for now as rish 
-            # handles the environment.
+        -l|--login|-)
+            PRESERVE_ENV=0
             shift
+            ;;
+        -s|--shell)
+            shift 2
+            ;;
+        --shell=*)
+            shift
+            ;;
+        -z|-Z|--context)
+            shift 2
+            ;;
+        --context=*)
+            shift
+            ;;
+        -M|-mm|--mount-master)
+            shift
+            ;;
+        -c|--command)
+            shift
+            if [ $# -eq 1 ]; then
+                COMMAND="$1"
+            elif [ $# -gt 1 ]; then
+                COMMAND=""
+                for arg in "$@"; do
+                    if [ -z "$COMMAND" ]; then
+                        COMMAND="$(escape_arg "$arg")"
+                    else
+                        COMMAND="$COMMAND $(escape_arg "$arg")"
+                    fi
+                done
+            fi
+            HAS_COMMAND=1
+            break
+            ;;
+        --command=*)
+            COMMAND="${1#--command=}"
+            HAS_COMMAND=1
+            shift
+            break
+            ;;
+        --)
+            shift
+            if [ $# -gt 0 ]; then
+                COMMAND=""
+                for arg in "$@"; do
+                    if [ -z "$COMMAND" ]; then
+                        COMMAND="$(escape_arg "$arg")"
+                    else
+                        COMMAND="$COMMAND $(escape_arg "$arg")"
+                    fi
+                done
+                HAS_COMMAND=1
+            fi
+            break
+            ;;
+        *)
+            # Check if this token is a username/UID (0, root, shell, etc.)
+            case "$1" in
+                0|root|shell|1000|[0-9]*)
+                    shift
+                    # If arguments remain after user specifier, they form the command
+                    if [ $# -gt 0 ]; then
+                        COMMAND=""
+                        for arg in "$@"; do
+                            if [ -z "$COMMAND" ]; then
+                                COMMAND="$(escape_arg "$arg")"
+                            else
+                                COMMAND="$COMMAND $(escape_arg "$arg")"
+                            fi
+                        done
+                        HAS_COMMAND=1
+                        break
+                    fi
+                    ;;
+                *)
+                    # Direct positional command: su id
+                    COMMAND=""
+                    for arg in "$@"; do
+                        if [ -z "$COMMAND" ]; then
+                            COMMAND="$(escape_arg "$arg")"
+                        else
+                            COMMAND="$COMMAND $(escape_arg "$arg")"
+                        fi
+                    done
+                    HAS_COMMAND=1
+                    break
+                    ;;
+            esac
             ;;
     esac
 done
 
-if [ -n "$COMMAND" ]; then
-    # Execute the command via rish
+export RISH_PRESERVE_ENV="$PRESERVE_ENV"
+
+# When KernelSU/Magisk provides a real su binary, delegate to it for uid=0 execution.
+# This makes the bridge transparent on temp-rooted or Magisk-rooted devices: apps that
+# are authorized in both Shizuku+ and KernelSU get true root; others fall through to rish.
+_SYS_SU=""
+_HAVE_REAL_SU=0
+_self=$(readlink -f "$0" 2>/dev/null || echo "$0")
+for _candidate in /system/bin/su /system/xbin/su /data/adb/ksu/bin/su /data/adb/ap/bin/su /sbin/su /debug_ramdisk/su; do
+    if [ -f "$_candidate" ] && [ -x "$_candidate" ]; then
+        _sys=$(readlink -f "$_candidate" 2>/dev/null || echo "$_candidate")
+        if [ "$_self" != "$_sys" ]; then
+            _SYS_SU="$_candidate"
+            _HAVE_REAL_SU=1
+            break
+        fi
+    fi
+done
+
+if [ "$HAS_COMMAND" = "1" ] && [ -n "$COMMAND" ]; then
+    [ "$_HAVE_REAL_SU" = "1" ] && exec "$_SYS_SU" -c "$COMMAND"
     exec sh "$BASEDIR/rish" -c "$COMMAND"
 else
-    # Fallback: pass all original arguments if -c wasn't used
-    exec sh "$BASEDIR/rish" "$@"
+    [ "$_HAVE_REAL_SU" = "1" ] && exec "$_SYS_SU"
+    exec sh "$BASEDIR/rish"
 fi

@@ -10,11 +10,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.io.File
-import java.io.FileWriter
 import java.text.SimpleDateFormat
 import java.util.Collections
 import java.util.Date
@@ -22,14 +19,51 @@ import java.util.LinkedList
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 
-/**
- * Data class representing an activity log record.
- */
+enum class ActivityEventType {
+    SERVICE_START,
+    SERVICE_STOP,
+
+    /** Connection lifecycle: drops, failed starts, reconnects, network loss. Kept longer than other entries. */
+    CONNECTION,
+    PERMISSION,
+    APP_MANAGEMENT,
+    WATCHDOG,
+    SYSTEM,
+    OTHER;
+
+    companion object {
+        /** Prefix that marks a connection event; checked first so wording like "stopped" can't misfile it. */
+        const val CONNECTION_PREFIX = "Connection:"
+
+        fun fromAction(action: String): ActivityEventType = when {
+            action.startsWith(CONNECTION_PREFIX) -> CONNECTION
+            action.contains("Service started", ignoreCase = true) -> SERVICE_START
+            action.contains("started via", ignoreCase = true) -> SERVICE_START
+            action.contains("Service stopped", ignoreCase = true) ||
+                action.contains("stopped", ignoreCase = true) -> SERVICE_STOP
+            action.contains("grant_permission", ignoreCase = true) ||
+                action.contains("revoke_permission", ignoreCase = true) ||
+                action.contains("Permission", ignoreCase = true) -> PERMISSION
+            action.contains("Long-press:", ignoreCase = true) ||
+                action.contains("freeze", ignoreCase = true) ||
+                action.contains("unfreeze", ignoreCase = true) ||
+                action.contains("Enhancement", ignoreCase = true) -> APP_MANAGEMENT
+            action.contains("Watchdog", ignoreCase = true) ||
+                action.contains("watchdog", ignoreCase = true) -> WATCHDOG
+            action.contains("Database", ignoreCase = true) ||
+                action.contains("System", ignoreCase = true) ||
+                action.contains("autofixed", ignoreCase = true) -> SYSTEM
+            else -> OTHER
+        }
+    }
+}
+
 data class ActivityLogRecord(
     val timestamp: Long = System.currentTimeMillis(),
     val appName: String,
     val packageName: String,
-    val action: String
+    val action: String,
+    val eventType: ActivityEventType = ActivityEventType.fromAction(action),
 )
 
 /**
@@ -41,6 +75,7 @@ interface ActivityLogSettings {
     fun getActivityLogRetention(): Int
     fun setActivityLogRetention(count: Int)
     fun showNotification(appName: String, action: String)
+    fun showWarningNotification(title: String, message: String)
 }
 
 /**
@@ -68,6 +103,10 @@ object ActivityLogManager {
     val logs: StateFlow<List<ActivityLogRecord>> = _logs.asStateFlow()
     
     private var retentionCount = 100
+    private const val CONNECTION_RETENTION = 300
+    private const val COALESCE_WINDOW_MS = 10_000L
+    private val COALESCE_ACTIONS = setOf("Bound user service", "Connected to Shizuku")
+    private val REPEAT_SUFFIX_REGEX = Regex("^(.*) \\(×(\\d+)\\)$")
     private var appContext: Context? = null
     private var settings: ActivityLogSettings? = null
     
@@ -93,7 +132,7 @@ object ActivityLogManager {
                         }
                     }
                 } catch (e: Exception) {
-                    Timber.tag(TAG).e(e, "Failed to create database directory")
+                    Timber.tag(TAG).w(e, "Failed to create database directory")
                 }
 
                 try {
@@ -103,26 +142,26 @@ object ActivityLogManager {
                     loadFromDatabase()
                     cleanupOldRecords()
                 } catch (e: Exception) {
-                    Timber.tag(TAG).e(e, "Failed to initialize ActivityLog database")
+                    Timber.tag(TAG).w(e, "Failed to initialize ActivityLog database")
                     database = null
                     dao = null
                 }
 
                 Timber.tag(TAG).d("ActivityLogManager initialized")
             } catch (e: Exception) {
-                Timber.tag(TAG).e(e, "Failed to initialize ActivityLogManager")
+                Timber.tag(TAG).w(e, "Failed to initialize ActivityLogManager")
             }
         }
     }
     
     private fun loadFromDatabase() {
-        if (dao == null) return
+        val dao = dao ?: return
 
         scope.launch {
             var retryCount = 0
             while (retryCount < 3) {
                 try {
-                    dao!!.getAll().collect { dbLogs ->
+                    dao.getAll().collect { dbLogs ->
                         synchronized(records) {
                             records.clear()
                             dbLogs.forEach { log ->
@@ -159,28 +198,67 @@ object ActivityLogManager {
             s.showNotification(appName, action)
         }
         
-        val record = ActivityLogRecord(
-            timestamp = System.currentTimeMillis(),
+        val now = System.currentTimeMillis()
+        var recordToSave = ActivityLogRecord(
+            timestamp = now,
             appName = appName,
             packageName = packageName,
             action = action
         )
-        
+
         synchronized(records) {
-            if (records.size >= retentionCount) {
-                records.removeAt(records.size - 1)
+            val head = records.firstOrNull()
+            if (head != null &&
+                action in COALESCE_ACTIONS &&
+                head.packageName == packageName &&
+                now - head.timestamp in 0L..COALESCE_WINDOW_MS
+            ) {
+                val match = REPEAT_SUFFIX_REGEX.matchEntire(head.action)
+                val baseAction = match?.groupValues?.get(1) ?: head.action
+                val prevCount = match?.groupValues?.get(2)?.toIntOrNull() ?: 1
+                if (baseAction == action) {
+                    val coalesced = ActivityLogRecord(
+                        timestamp = now,
+                        appName = appName,
+                        packageName = packageName,
+                        action = "$action (×${prevCount + 1})"
+                    )
+                    records[0] = coalesced
+                    _logs.value = records.toList()
+                    return
+                }
             }
-            records.add(0, record)
+            records.add(0, recordToSave)
+            trimLocked()
             _logs.value = records.toList()
         }
-        
-        saveToDatabase(record)
+
+        saveToDatabase(recordToSave)
         
         if (!isCleaningUp.get()) {
             cleanupOldRecords()
         }
     }
     
+    /**
+     * Caps general entries at [retentionCount] and connection entries at [CONNECTION_RETENTION]
+     * independently (records are newest-first), so a burst of per-app IPC logging can never push the
+     * rare, diagnostic connection drops out of history. Caller holds the records lock.
+     */
+    private fun trimLocked() {
+        var general = 0
+        var connection = 0
+        val it = records.iterator()
+        while (it.hasNext()) {
+            val r = it.next()
+            if (r.eventType == ActivityEventType.CONNECTION) {
+                if (++connection > CONNECTION_RETENTION) it.remove()
+            } else if (++general > retentionCount) {
+                it.remove()
+            }
+        }
+    }
+
     private fun saveToDatabase(record: ActivityLogRecord) {
         val d = dao ?: return
         scope.launch {
@@ -209,17 +287,14 @@ object ActivityLogManager {
         
         scope.launch {
             try {
-                dao?.deleteExcess(retentionCount)
+                dao?.deleteExcessGeneral(retentionCount)
+                dao?.deleteExcessConnection(CONNECTION_RETENTION)
             } catch (e: Exception) {
                 handleDatabaseError(e)
             } finally {
                 isCleaningUp.set(false)
             }
         }
-    }
-    
-    fun getRecords(): List<ActivityLogRecord> = synchronized(records) {
-        records.toList()
     }
     
     fun clear() {
@@ -237,47 +312,10 @@ object ActivityLogManager {
         }
     }
     
-    fun updateRetentionCount(count: Int) {
-        val newRetention = count.coerceIn(10, 1000)
-        retentionCount = newRetention
-        settings?.setActivityLogRetention(newRetention)
-        cleanupOldRecords()
-    }
-    
-    fun getRetentionCount(): Int = retentionCount
-    
-    suspend fun exportToJson(directory: File, filename: String? = null): File? = withContext(Dispatchers.IO) {
-        try {
-            val logs = dao?.getAll()?.first() ?: emptyList()
-            if (logs.isEmpty()) return@withContext null
-            
-            val exportFile = File(directory, filename ?: "activity_logs_${getTimestampFilename()}.json")
-            FileWriter(exportFile).use { writer ->
-                writer.appendLine("[")
-                logs.forEachIndexed { index, log ->
-                    writer.appendLine("  {")
-                    writer.appendLine("    \"timestamp\": ${log.timestamp},")
-                    writer.appendLine("    \"appName\": \"${escapeJson(log.appName)}\",")
-                    writer.appendLine("    \"packageName\": \"${escapeJson(log.packageName)}\",")
-                    writer.appendLine("    \"action\": \"${escapeJson(log.action)}\"")
-                    writer.appendLine("  }${if (index < logs.size - 1) "," else ""}")
-                }
-                writer.appendLine("]")
-            }
-            exportFile
-        } catch (e: Exception) {
-            null
-        }
-    }
-
     private fun getTimestampFilename(): String {
         return SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
     }
     
-    private fun escapeJson(str: String): String {
-        return str.replace("\\", "\\\\").replace("\"", "\\\"")
-    }
-
     private fun handleDatabaseError(e: Throwable) {
         val context = appContext ?: return
         
@@ -301,7 +339,6 @@ object ActivityLogManager {
                 } else {
                     context
                 }
-                var recoverySuccessful = false
                 val dbFile = storageContext.getDatabasePath("shizuku_activity_logs.db")
                 val timestamp = getTimestampFilename()
                 val corruptedBackup = File(dbFile.path + "_corrupt_backup_" + timestamp)
@@ -317,7 +354,7 @@ object ActivityLogManager {
                         file.delete()
                     }
                 }
-                
+
                 try {
                     dbFile.parentFile?.let { parent ->
                         if (!parent.exists()) parent.mkdirs()
@@ -328,21 +365,13 @@ object ActivityLogManager {
 
                 database = ActivityLogDatabase.getInstance(storageContext)
                 dao = database?.activityLogDao()
-                
-                if (recoverySuccessful) {
-                    settings?.showNotification("System Recovered", "Activity log database was corrupted but automatically salvaged using SQLite recovery!")
-                } else {
-                    settings?.showNotification("System Warning", "Activity log database corrupted. A backup was saved and a new DB created. You can attempt manual recovery in Developer Settings.")
-                }
-                
+
+                settings?.showWarningNotification("System Warning", "Activity log database corrupted. A backup was saved and a new DB created. You can attempt manual recovery in Developer Settings.")
+
                 val recoveryRecord = ActivityLogRecord(
                     appName = "System",
                     packageName = context.packageName,
-                    action = if (recoverySuccessful) {
-                        "Database automatically recovered and salvaged from corruption!"
-                    } else {
-                        "Database autofixed after corruption. Backup saved to ${corruptedBackup.name}"
-                    }
+                    action = "Database autofixed after corruption. Backup saved to ${corruptedBackup.name}"
                 )
                 
                 synchronized(records) {
@@ -364,43 +393,4 @@ object ActivityLogManager {
         }
     }
 
-    suspend fun manualRecoverDatabase(context: android.content.Context, backupFile: File, method: String): String {
-        if (!backupFile.exists()) return "Backup file not found."
-        
-        val storageContext = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N) {
-            context.createDeviceProtectedStorageContext()
-        } else {
-            context
-        }
-        val newDbFile = storageContext.getDatabasePath("shizuku_activity_logs.db")
-        
-        return withContext(Dispatchers.IO) {
-            try {
-                when (method) {
-                    "recover" -> {
-                        val process = Runtime.getRuntime().exec(arrayOf("sh", "-c", "sqlite3 ${backupFile.absolutePath} '.recover' | sqlite3 ${newDbFile.absolutePath}"))
-                        if (process.waitFor() == 0) "Recovery successful via SQLite .recover" else "SQLite .recover failed."
-                    }
-                    "dump" -> {
-                        val process = Runtime.getRuntime().exec(arrayOf("sh", "-c", "sqlite3 ${backupFile.absolutePath} '.dump' | sqlite3 ${newDbFile.absolutePath}"))
-                        if (process.waitFor() == 0) "Recovery successful via SQLite .dump" else "SQLite .dump failed."
-                    }
-                    "raw_text_extraction" -> {
-                        // Raw binary scraping for partial recovery of readable text logs
-                        val content = backupFile.readBytes()
-                        val text = String(content, Charsets.US_ASCII)
-                        val regex = Regex("[A-Za-z0-9_{}\\\":., -]{15,}")
-                        val matches = regex.findAll(text).map { it.value }.toList()
-                        
-                        val exportFile = File(context.filesDir, "partial_text_recovery_${getTimestampFilename()}.txt")
-                        exportFile.writeText(matches.joinToString("\n"))
-                        "Partial text extracted to ${exportFile.name}"
-                    }
-                    else -> "Unknown recovery method."
-                }
-            } catch (e: Exception) {
-                "Recovery failed: ${e.message}"
-            }
-        }
-    }
 }

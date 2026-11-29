@@ -14,6 +14,7 @@ public class ServerConstants {
     // install would otherwise never find "the manager app" and exit(MANAGER_APP_NOT_FOUND)
     // immediately. Not final so that correction can take effect everywhere this is read.
     public static String MANAGER_APPLICATION_ID = "af.shizuku.plus.api";
+    public static final String PLUS_APPLICATION_ID = "af.shizuku.plus.api";
     public static final String DROPIN_APPLICATION_ID = "moe.shizuku.privileged.api";
 
     // Computed on demand (rather than a constant) because it derives from MANAGER_APPLICATION_ID,
@@ -30,4 +31,10 @@ public class ServerConstants {
     // delivered via the oneway bindApplication callback, which the manager's own client doesn't
     // reliably receive; this lets it (and any client) read it directly, like getVersion()/getUid().
     public static final int BINDER_TRANSACTION_getServerPatchVersion = 10004;
+
+    // Privileged runtime permission grant/revoke. In root mode these call the permission manager
+    // directly via Android17Compat; in ADB mode the shell UID can grant dangerous permissions.
+    // Both require the calling app to hold the Shizuku+ API permission.
+    public static final int BINDER_TRANSACTION_grantRuntimePermission = 10005;
+    public static final int BINDER_TRANSACTION_revokeRuntimePermission = 10006;
 }

@@ -1,0 +1,547 @@
+package rikka.shizuku.server
+
+import android.os.Binder
+import android.os.IBinder
+import android.os.ParcelFileDescriptor
+import android.os.ServiceManager
+import android.util.Log
+import af.shizuku.server.IApkPatcher
+import af.shizuku.common.compat.Android17Compat
+import af.shizuku.common.util.UserHandleCompat
+import rikka.shizuku.server.util.InputValidationUtils
+import rikka.shizuku.server.util.ShellExecutor
+import java.io.File
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+
+/**
+ * @param unrestricted the "Unrestricted app data access" developer option. Making an app
+ *     debuggable lets the shell read and replace its private data, so starting a temp-debug
+ *     session or moving data through one needs it on. Restoring the original APK never does,
+ *     so turning the option off can't strand a patched app.
+ */
+class ApkPatcherImpl(private val unrestricted: java.util.function.BooleanSupplier) : IApkPatcher.Stub() {
+
+    companion object {
+        private const val TMP_DIR = "/data/local/tmp/splus_td"
+        private const val TAG = "ApkPatcher"
+    }
+
+    // pkg → list of saved original APK paths (base first, then splits)
+    private val sessions = ConcurrentHashMap<String, List<String>>()
+
+    // Packages inside prepareTempDebug(): their originals are on disk but not yet in [sessions].
+    private val preparing: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    // Held for a whole sweep and while marking a package as preparing, so a sweep that already
+    // listed TMP_DIR can't delete an original that prepareTempDebug() is writing.
+    private val sweepLock = Any()
+
+    init {
+        // Sessions live only in memory, so a server restart used to strand the saved originals in
+        // TMP_DIR: restoreOriginal() then refused (no session) and nothing ever deleted them.
+        // Sweep originals whose app is no longer the debug-patched build; keep the rest so
+        // sessionPaths() can pick the session back up.
+        Thread({ runCatching { sweepStaleTempFiles() } }, "ApkPatcherSweep").start()
+    }
+
+    /**
+     * True only when [packageName] is installed and is not the debug build, i.e. the original is
+     * back. A missing package keeps its originals: a failed patch install leaves the app
+     * uninstalled, and the saved copy is then the only way to reinstall it.
+     */
+    private fun isRestoredInstall(packageName: String): Boolean =
+        try {
+            val ai = Android17Compat.getApplicationInfo(packageName, 0L, 0)
+            ai != null && (ai.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) == 0
+        } catch (e: Exception) {
+            false
+        }
+
+    private fun savedOriginals(packageName: String): List<String> =
+        File(TMP_DIR)
+            .listFiles()
+            ?.filter { it.name.startsWith("${packageName}_orig_") }
+            // base first, then splits, matching what prepareTempDebug records
+            ?.sortedBy { if (it.name.endsWith("_orig_base.apk")) 0 else 1 }
+            ?.map { it.absolutePath }
+            .orEmpty()
+
+    /**
+     * The saved originals for an active session. After a server restart the in-memory map is
+     * empty, so recover the session from TMP_DIR unless the original build is already back:
+     * that covers an app still on the patched build, and one left uninstalled by a restart
+     * between uninstalling and installing the patched copy.
+     */
+    private fun sessionPaths(packageName: String): List<String>? {
+        sessions[packageName]?.let { return it }
+        val saved = savedOriginals(packageName)
+        if (saved.isEmpty() || isRestoredInstall(packageName)) return null
+        sessions[packageName] = saved
+        return saved
+    }
+
+    private fun sweepStaleTempFiles() = synchronized(sweepLock) {
+        val tracked = sessions.values.flatten().toSet()
+        File(TMP_DIR).listFiles()?.forEach { f ->
+            if (f.absolutePath in tracked) return@forEach
+            if (preparing.any { f.name.startsWith("${it}_") }) return@forEach
+            when {
+                // A leftover patched copy is never needed again.
+                f.name.contains("_dbg_") -> f.delete()
+                f.name.contains("_orig_") -> {
+                    val pkg = f.name.substringBefore("_orig_")
+                    if (isRestoredInstall(pkg)) f.delete()
+                }
+            }
+        }
+    }
+
+    private fun pipe(vararg args: String): ParcelFileDescriptor? = try {
+        val (readSide, writeSide) = ParcelFileDescriptor.createPipe()
+        Thread {
+            try {
+                // Nobody reads stderr; an undrained pipe past ~64KB would hang the child and the reader.
+                val proc = ProcessBuilder(*args).redirectError(ProcessBuilder.Redirect.to(java.io.File("/dev/null"))).start()
+                try {
+                    proc.inputStream.use { src ->
+                        ParcelFileDescriptor.AutoCloseOutputStream(writeSide).use { dst ->
+                            src.copyTo(dst)
+                        }
+                    }
+                    proc.waitFor()
+                } finally {
+                    proc.destroy()
+                }
+            } catch (_: Exception) {
+                try { writeSide.close() } catch (_: Exception) {}
+            }
+        }.also { it.isDaemon = true }.start()
+        readSide
+    } catch (_: Exception) { null }
+
+    private fun pipeFrom(pfd: ParcelFileDescriptor, vararg args: String): Boolean = try {
+        val proc = ProcessBuilder(*args)
+            .redirectOutput(ProcessBuilder.Redirect.to(java.io.File("/dev/null"))).redirectError(ProcessBuilder.Redirect.to(java.io.File("/dev/null"))).start()
+        Thread {
+            try {
+                ParcelFileDescriptor.AutoCloseInputStream(pfd).use { src ->
+                    proc.outputStream.use { dst -> src.copyTo(dst) }
+                }
+            } catch (_: Exception) {
+                proc.outputStream.runCatching { close() }
+            }
+        }.also { it.isDaemon = true }.start()
+        proc.waitFor() == 0
+    } catch (_: Exception) { false }
+
+    private fun callingUserId() = UserHandleCompat.getUserId(Binder.getCallingUid())
+
+    private fun packageManagerService(): Any? = try {
+        val binder = ServiceManager.getService("package") ?: return null
+        Class.forName("android.content.pm.IPackageManager\$Stub")
+            .getDeclaredMethod("asInterface", IBinder::class.java).invoke(null, binder)
+    } catch (_: Exception) { null }
+
+    // IPackageManager.deletePackageAsUser with DELETE_KEEP_DATA=1 flag.
+    // Primary path for uninstalling during APK patching without wiping app data.
+    private fun uninstallKeepData(packageName: String): Boolean {
+        if (BootCriticalPackages.refuse(TAG, "uninstallKeepData", packageName, 0)) return false
+        try {
+            val pm = packageManagerService() ?: error("no package service")
+            val latch = CountDownLatch(1)
+            var result = -1
+            // Parcel.writeStrongBinder() requires a real android.os.Binder — Proxy.newProxyInstance
+            // implementing IBinder can't be marshaled cross-process and causes the call to throw.
+            // IPackageDeleteObserver: packageDeleted(String packageName, int returnCode) at FIRST_CALL_TRANSACTION.
+            val observer = object : android.os.Binder() {
+                init { attachInterface(null, "android.content.pm.IPackageDeleteObserver") }
+                override fun onTransact(code: Int, data: android.os.Parcel, reply: android.os.Parcel?, flags: Int): Boolean {
+                    return when (code) {
+                        IBinder.FIRST_CALL_TRANSACTION -> {
+                            data.enforceInterface("android.content.pm.IPackageDeleteObserver")
+                            data.readString() // packageName (unused)
+                            result = data.readInt()
+                            latch.countDown()
+                            reply?.writeNoException()
+                            true
+                        }
+                        else -> super.onTransact(code, data, reply, flags)
+                    }
+                }
+            }
+            val invoked = pm.javaClass.methods
+                .filter { it.name == "deletePackageAsUser" }
+                .any { m ->
+                    runCatching {
+                        val DELETE_KEEP_DATA = 1
+                        when (m.parameterTypes.size) {
+                            4 -> m.invoke(pm, packageName, observer, callingUserId(), DELETE_KEEP_DATA)
+                            5 -> m.invoke(pm, packageName, null, observer, callingUserId(), DELETE_KEEP_DATA)
+                            else -> return@any false
+                        }
+                        true
+                    }.getOrDefault(false)
+                }
+            if (invoked) {
+                latch.await(30, TimeUnit.SECONDS)
+                return result == 1 // DELETE_SUCCEEDED
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "uninstallKeepData IPC failed for $packageName, falling back to exec", e)
+        }
+        return ShellExecutor.execCode("pm", "uninstall", "--user", "0", "-k", packageName) == 0
+    }
+
+    private fun findAllApks(packageName: String): List<String> {
+        // Primary: ApplicationInfo.sourceDir + splitSourceDirs — direct Binder IPC, no exec
+        try {
+            val ai = Android17Compat.getApplicationInfo(packageName, 0L, callingUserId())
+            if (ai != null) {
+                val paths = mutableListOf<String>()
+                ai.sourceDir?.let { if (it.isNotEmpty()) paths.add(it) }
+                ai.splitSourceDirs?.forEach { if (it.isNotEmpty()) paths.add(it) }
+                if (paths.isNotEmpty()) return paths
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "findAllApks IPC failed for $packageName, falling back", e)
+        }
+        // Fallback: pm path exec
+        val out = ShellExecutor.exec("pm", "path", packageName)
+        return out.lines()
+            .filter { it.startsWith("package:") }
+            .map { it.removePrefix("package:").trim() }
+    }
+
+    /**
+     * Install a list of APK files atomically via a pm install session.
+     * Works for both single APKs and split APK sets.
+     * All APKs must be signed with the same certificate.
+     *
+     * Primary: IPackageInstaller Binder IPC (Samsung SELinux compatible, no exec).
+     * Fallback: pm install-create/write/commit exec (blocked on Samsung OneUI 8).
+     */
+    private fun installViaSession(apkPaths: List<String>, grantPerms: Boolean = true): Boolean {
+        if (apkPaths.isEmpty()) return false
+        // Primary: IPackageInstaller Binder IPC
+        if (installViaSessionIpc(apkPaths, grantPerms)) return true
+        Log.w(TAG, "IPC install failed, falling back to exec pm install-create/write/commit")
+        // Fallback: exec-based (blocked on Samsung OneUI 8)
+        val sessionArgs = buildList {
+            add("pm"); add("install-create")
+            if (grantPerms) add("-g")
+        }
+        val sessionOut = ShellExecutor.exec(*sessionArgs.toTypedArray())
+        val sessionId = Regex("\\[(\\d+)]").find(sessionOut)?.groupValues?.get(1)?.toIntOrNull()
+            ?: return false
+
+        for (path in apkPaths) {
+            val fileName = File(path).name
+            val splitName = when {
+                fileName.contains("_orig_") -> fileName.substringAfter("_orig_")
+                fileName.contains("_dbg_")  -> fileName.substringAfter("_dbg_")
+                else                        -> fileName
+            }
+            if (ShellExecutor.execCode("pm", "install-write", sessionId.toString(), splitName, path) != 0) {
+                ShellExecutor.execCode("pm", "install-abandon", sessionId.toString())
+                return false
+            }
+        }
+        return ShellExecutor.execCode("pm", "install-commit", sessionId.toString()) == 0
+    }
+
+    // IPC-based install via IPackageInstaller. Uses a raw Binder to implement
+    // the IIntentSender callback without needing a Context or PendingIntent.
+    private fun installViaSessionIpc(apkPaths: List<String>, grantPerms: Boolean): Boolean {
+        return try {
+            val pm = packageManagerService() ?: return false
+            val installer = pm.javaClass.methods.firstOrNull { it.name == "getPackageInstaller" }
+                ?.invoke(pm) ?: return false
+
+            // SessionParams: MODE_FULL_INSTALL = 1
+            val paramsClass = Class.forName("android.content.pm.PackageInstaller\$SessionParams")
+            val params = paramsClass.getConstructor(Int::class.java).newInstance(1)
+            if (grantPerms) {
+                runCatching { paramsClass.getMethod("setGrantAllRequested").invoke(params) }
+                    .onFailure {
+                        runCatching {
+                            paramsClass.getMethod("setGrantedRuntimePermissions", Array<String>::class.java)
+                                .invoke(params, null as Array<String>?)
+                        }
+                    }
+            }
+
+            // createSession(params, callerPackageName, [attributionTag,] userId)
+            val sessionId = installer.javaClass.methods.filter { it.name == "createSession" }
+                .firstNotNullOfOrNull { m ->
+                    runCatching {
+                        when (m.parameterTypes.size) {
+                            4 -> m.invoke(installer, params, "com.android.shell", null, 0) as? Int
+                            3 -> m.invoke(installer, params, "com.android.shell", 0) as? Int
+                            2 -> m.invoke(installer, params, "com.android.shell") as? Int
+                            else -> null
+                        }?.takeIf { it >= 0 }
+                    }.getOrNull()
+                } ?: return false
+
+            // openSession(sessionId) → IPackageInstallerSession
+            val session = installer.javaClass.methods.firstOrNull { it.name == "openSession" }
+                ?.invoke(installer, sessionId) ?: run {
+                installer.javaClass.methods.firstOrNull { it.name == "abandonSession" }?.invoke(installer, sessionId)
+                return false
+            }
+
+            // Write each APK via openWrite(name, offsetBytes, lengthBytes)
+            for (apkPath in apkPaths) {
+                val file = File(apkPath)
+                val splitName = when {
+                    file.name.contains("_orig_") -> file.name.substringAfter("_orig_")
+                    file.name.contains("_dbg_")  -> file.name.substringAfter("_dbg_")
+                    else                         -> file.name
+                }
+                val pfd = session.javaClass.methods.filter { it.name == "openWrite" }
+                    .firstNotNullOfOrNull { m ->
+                        runCatching {
+                            when (m.parameterTypes.size) {
+                                3 -> m.invoke(session, splitName, 0L, file.length()) as? ParcelFileDescriptor
+                                else -> null
+                            }
+                        }.getOrNull()
+                    }
+                if (pfd == null) {
+                    session.javaClass.methods.firstOrNull { it.name == "abandon" }?.invoke(session)
+                    return false
+                }
+                try {
+                    file.inputStream().use { src ->
+                        ParcelFileDescriptor.AutoCloseOutputStream(pfd).use { dst -> src.copyTo(dst) }
+                    }
+                    session.javaClass.methods.firstOrNull { it.name == "fsync" }?.invoke(session, pfd)
+                } catch (_: Exception) {
+                    session.javaClass.methods.firstOrNull { it.name == "abandon" }?.invoke(session)
+                    return false
+                }
+            }
+
+            // Commit with a local IntentSender backed by a raw Binder
+            val latch = CountDownLatch(1)
+            var success = false
+            val intentSender = createLocalIntentSender { intent ->
+                val status = intent?.getIntExtra("android.content.pm.extra.STATUS", -1) ?: -1
+                success = (status == 0) // PackageInstaller.STATUS_SUCCESS
+                latch.countDown()
+            } ?: run {
+                session.javaClass.methods.firstOrNull { it.name == "abandon" }?.invoke(session)
+                return false
+            }
+
+            val commitMethods = session.javaClass.methods.filter { it.name == "commit" }
+            val committed = commitMethods.any { m ->
+                runCatching {
+                    when (m.parameterTypes.size) {
+                        2 -> m.invoke(session, intentSender, false).let { true }
+                        1 -> m.invoke(session, intentSender).let { true }
+                        else -> false
+                    }
+                }.getOrDefault(false)
+            }
+            if (!committed) {
+                session.javaClass.methods.firstOrNull { it.name == "abandon" }?.invoke(session)
+                return false
+            }
+
+            latch.await(60, TimeUnit.SECONDS)
+            if (!success) session.javaClass.methods.firstOrNull { it.name == "abandon" }?.invoke(session)
+            success
+        } catch (e: Exception) {
+            Log.w(TAG, "installViaSessionIpc failed", e)
+            false
+        }
+    }
+
+    // Create an IntentSender that delivers the result Intent to [callback] without
+    // needing a Context. Uses a raw Binder as the IIntentSender implementation:
+    // IIntentSender.Stub.asInterface(binder) creates a proxy that calls binder.transact(),
+    // which invokes our onTransact() where we read the Intent from the Parcel.
+    private fun createLocalIntentSender(callback: (android.content.Intent?) -> Unit): android.content.IntentSender? {
+        return try {
+            val iIntentSenderDescriptor = "android.content.IIntentSender"
+            val rawBinder = object : android.os.Binder() {
+                init { attachInterface(null, iIntentSenderDescriptor) }
+                override fun onTransact(code: Int, data: android.os.Parcel, reply: android.os.Parcel?, flags: Int): Boolean {
+                    if (code == android.os.IBinder.FIRST_CALL_TRANSACTION) {
+                        data.enforceInterface(iIntentSenderDescriptor)
+                        data.readInt() // int code
+                        val hasIntent = data.readInt() != 0
+                        val intent = if (hasIntent) android.content.Intent.CREATOR.createFromParcel(data) else null
+                        callback(intent)
+                        reply?.writeNoException()
+                        return true
+                    }
+                    return super.onTransact(code, data, reply, flags)
+                }
+            }
+            val iIntentSenderStub = Class.forName("android.content.IIntentSender\$Stub")
+            val asInterface = iIntentSenderStub.getMethod("asInterface", android.os.IBinder::class.java)
+            val iSender = asInterface.invoke(null, rawBinder)
+            val ctor = android.content.IntentSender::class.java
+                .getDeclaredConstructor(Class.forName("android.content.IIntentSender"))
+            ctor.isAccessible = true
+            ctor.newInstance(iSender)
+        } catch (e: Exception) {
+            Log.w(TAG, "createLocalIntentSender failed", e)
+            null
+        }
+    }
+
+    private fun dataAccessAllowed(): Boolean {
+        if (unrestricted.asBoolean) return true
+        Log.w(TAG, "temp-debug data access refused: developer option off")
+        return false
+    }
+
+    override fun prepareTempDebug(packageName: String?): Boolean {
+        if (packageName.isNullOrBlank()) return false
+        if (!dataAccessAllowed()) return false
+        if (!InputValidationUtils.isValidPackageName(packageName)) return false
+        if (sessionPaths(packageName) != null) return true
+        if (!synchronized(sweepLock) { preparing.add(packageName) }) return false
+        try {
+            return prepareTempDebugLocked(packageName)
+        } finally {
+            preparing.remove(packageName)
+        }
+    }
+
+    private fun prepareTempDebugLocked(packageName: String): Boolean {
+        val apkPaths = findAllApks(packageName)
+        if (apkPaths.isEmpty()) return false
+
+        File(TMP_DIR).mkdirs()
+
+        // Save all original APKs to temp dir
+        val origPaths = mutableListOf<String>()
+        for (path in apkPaths) {
+            val fileName = File(path).name  // base.apk, split_config.arm64_v8a.apk, etc.
+            val dest = "$TMP_DIR/${packageName}_orig_$fileName"
+            try {
+                File(path).copyTo(File(dest), overwrite = true)
+            } catch (e: Exception) {
+                Log.w(TAG, "copyTo failed for $path, falling back to exec cp", e)
+                if (ShellExecutor.execCode("cp", path, dest) != 0) {
+                    origPaths.forEach { File(it).delete() }
+                    return false
+                }
+            }
+            origPaths.add(dest)
+        }
+
+        // Patch base APK manifest; sign ALL APKs with the same ephemeral key.
+        // Android requires all APKs in a session to share a certificate, so signing
+        // must happen before uninstall, and all with the same ApkSigner instance.
+        val patchedPaths = mutableListOf<String>()
+        try {
+            for (origPath in origPaths) {
+                val origBytes = File(origPath).readBytes()
+                val fileName = File(origPath).name
+                val isBase = fileName.endsWith("_orig_base.apk") || !fileName.contains("split_")
+                val toSign = if (isBase) ApkBinaryXmlPatcher.patch(origBytes) else origBytes
+                val signed = ApkSigner.sign(toSign)
+                val patchedPath = "$TMP_DIR/${packageName}_dbg_${fileName.substringAfter("_orig_")}"
+                File(patchedPath).writeBytes(signed)
+                patchedPaths.add(patchedPath)
+            }
+        } catch (_: Exception) {
+            origPaths.forEach { File(it).delete() }
+            patchedPaths.forEach { File(it).delete() }
+            return false
+        }
+
+        // pm uninstall -k preserves all app data
+        if (!uninstallKeepData(packageName)) {
+            origPaths.forEach { File(it).delete() }
+            patchedPaths.forEach { File(it).delete() }
+            return false
+        }
+
+        val installed = installViaSession(patchedPaths)
+        patchedPaths.forEach { File(it).delete() }
+
+        if (!installed) {
+            // Attempt recovery by reinstalling the originals
+            installViaSession(origPaths)
+            origPaths.forEach { File(it).delete() }
+            return false
+        }
+
+        sessions[packageName] = origPaths
+        return true
+    }
+
+    override fun streamDataDir(packageName: String?): ParcelFileDescriptor? {
+        if (packageName.isNullOrBlank()) return null
+        if (!dataAccessAllowed()) return null
+        if (!InputValidationUtils.isValidPackageName(packageName)) return null
+        if (sessionPaths(packageName) == null) return null
+        return pipe("run-as", packageName, "tar", "-czf", "-", "-C", "/data/data/$packageName", ".")
+    }
+
+    override fun restoreDataDir(packageName: String?, tarStream: ParcelFileDescriptor?): Boolean {
+        if (packageName.isNullOrBlank() || tarStream == null) return false
+        if (!dataAccessAllowed()) return false
+        if (!InputValidationUtils.isValidPackageName(packageName)) return false
+        if (sessionPaths(packageName) == null) return false
+        return pipeFrom(tarStream, "run-as", packageName, "tar", "-xzf", "-", "-C", "/data/data/$packageName")
+    }
+
+    override fun restoreOriginal(packageName: String?): Boolean {
+        if (packageName.isNullOrBlank()) return false
+        if (!InputValidationUtils.isValidPackageName(packageName)) return false
+        val origPaths = sessionPaths(packageName) ?: return false
+
+        val installed = runCatching { Android17Compat.getApplicationInfo(packageName, 0L, 0) != null }.getOrDefault(true)
+        val ok = (!installed || uninstallKeepData(packageName)) && installViaSession(origPaths)
+        // Keep the originals when it didn't work: they may be the only copy of the app left.
+        if (ok) {
+            sessions.remove(packageName)
+            origPaths.forEach { File(it).delete() }
+        }
+        return ok
+    }
+
+    override fun streamOriginalApk(packageName: String?): ParcelFileDescriptor? {
+        if (packageName.isNullOrBlank()) return null
+        // Stream the base APK (prefer explicit base.apk, fall back to first)
+        if (!InputValidationUtils.isValidPackageName(packageName)) return null
+        val saved = sessionPaths(packageName) ?: return null
+        val origPath = saved.firstOrNull { it.endsWith("_orig_base.apk") } ?: saved.firstOrNull() ?: return null
+        // Primary: open file directly via ParcelFileDescriptor — no exec, no cat
+        return try {
+            ParcelFileDescriptor.open(File(origPath), ParcelFileDescriptor.MODE_READ_ONLY)
+        } catch (e: Exception) {
+            Log.w(TAG, "streamOriginalApk direct open failed, falling back to cat", e)
+            pipe("cat", origPath)
+        }
+    }
+
+    override fun isTempDebugging(packageName: String?): Boolean {
+        if (packageName.isNullOrBlank()) return false
+        if (!InputValidationUtils.isValidPackageName(packageName)) return false
+        return sessionPaths(packageName) != null
+    }
+
+    override fun cleanupAllTempDebug() {
+        // Sessions from a previous server run only exist as files, so collect those too.
+        val fromDisk =
+            File(TMP_DIR).listFiles()?.mapNotNull { f ->
+                f.name.substringBefore("_orig_", "").takeIf { it.isNotEmpty() }
+            }.orEmpty()
+        for (pkg in (sessions.keys + fromDisk).toSet()) {
+            restoreOriginal(pkg)
+        }
+        // Orphans from a previous server run. An original whose app is still patched is the only
+        // way back to the signed build, so it is kept (sessionPaths() can still restore it).
+        sweepStaleTempFiles()
+    }
+}

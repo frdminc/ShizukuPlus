@@ -1,13 +1,13 @@
 name: Bug Report
 description: Report a bug to help us improve ShizukuPlus
-labels: [bug]
+labels: ["type: bug"]
 body:
   - type: checkboxes
     id: check
     attributes:
       label: Before reporting
       options:
-        - label: I read the [wiki](https://github.com/thejaustin/ShizukuPlus/wiki#troubleshooting) and followed all relevant troubleshooting steps
+        - label: I read the [wiki](https://github.com/thejaustin/ShizukuPlus/wiki/ShizukuPlus-Knowledgebase) and followed all relevant troubleshooting steps
           required: true
         - label: I searched through all [issues](https://github.com/thejaustin/ShizukuPlus/issues) and confirmed that this is a new bug
           required: true
@@ -23,6 +23,28 @@ body:
         - "Rish (Command Line)"
         - "Translation/Localization"
         - "Other / I don't know"
+    validations:
+      required: true
+  - type: dropdown
+    id: flavor
+    attributes:
+      label: Which app is it?
+      description: Settings > About shows this. Pick "Not sure" if you can't tell.
+      options:
+        - "Shizuku+ (Plus)"
+        - "Drop-In (original Shizuku package)"
+        - "Not sure"
+    validations:
+      required: true
+  - type: dropdown
+    id: device_family
+    attributes:
+      label: Device family
+      description: Some problems are specific to a manufacturer's Android.
+      options:
+        - "Samsung (One UI)"
+        - "Pixel / stock Android"
+        - "Other"
     validations:
       required: true
   - type: input
@@ -57,4 +79,4 @@ body:
     id: additional_context
     attributes:
       label: Additional context
-      description: Add any other context or screenshots about the bug report here.
+      description: Screenshots, and if you can, the report from Doctor or the Activity log (both in the app). Logs make a fix much faster.

@@ -1,31 +1,36 @@
 package af.shizuku.manager.widget
 
+import af.shizuku.manager.MainActivity
+import af.shizuku.manager.R
+import af.shizuku.manager.starter.StarterActivity
+import af.shizuku.manager.utils.ShizukuStateMachine
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.os.Build
 import android.view.View
 import android.widget.RemoteViews
-import af.shizuku.manager.MainActivity
-import af.shizuku.manager.R
-import af.shizuku.manager.starter.StarterActivity
-import af.shizuku.manager.utils.ShizukuStateMachine
 
 class ShizukuWidgetProvider : AppWidgetProvider() {
-
-    override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
+    override fun onUpdate(
+        context: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetIds: IntArray,
+    ) {
         for (appWidgetId in appWidgetIds) {
             updateAppWidget(context, appWidgetManager, appWidgetId)
         }
     }
 
-    override fun onReceive(context: Context, intent: Intent) {
+    override fun onReceive(
+        context: Context,
+        intent: Intent,
+    ) {
         try {
             super.onReceive(context, intent)
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             // Ignore NPEs from OEM AppWidgetManager implementations (e.g., restricted profiles)
         }
         // Refresh all widgets on server state changes or other events
@@ -37,20 +42,31 @@ class ShizukuWidgetProvider : AppWidgetProvider() {
                     onUpdate(context, manager, ids)
                 }
             }
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             // Ignore potential NPEs or RemoteExceptions from OEM AppWidgetManager implementations
         }
     }
 
     companion object {
-        fun updateAppWidget(context: Context, appWidgetManager: AppWidgetManager, appWidgetId: Int) {
+        fun updateAppWidget(
+            context: Context,
+            appWidgetManager: AppWidgetManager,
+            appWidgetId: Int,
+        ) {
             val state = ShizukuStateMachine.get()
             val isRunning = state == ShizukuStateMachine.State.RUNNING
 
             val views = RemoteViews(context.packageName, R.layout.widget_shizuku)
 
             // Set Text
-            views.setTextViewText(R.id.widget_status, if (isRunning) "Running" else "Stopped")
+            views.setTextViewText(
+                R.id.widget_status,
+                if (isRunning) {
+                    context.getString(R.string.widget_status_running)
+                } else {
+                    context.getString(R.string.widget_status_stopped)
+                },
+            )
 
             // Set Colors and Icons based on state
             if (isRunning) {

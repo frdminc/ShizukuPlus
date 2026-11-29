@@ -10,13 +10,12 @@
     android:minHeight="56dp"
     android:clickable="true"
     android:focusable="true"
-    app:layout_fitsSystemWindowsInsets="start|end"
-    app:cardBackgroundColor="?colorSurfaceContainerLow"
-    app:cardCornerRadius="28dp"
-    app:contentPaddingLeft="16dp"
-    app:contentPaddingRight="16dp"
-    app:contentPaddingTop="8dp"
-    app:contentPaddingBottom="8dp"
+    app:cardBackgroundColor="?colorSurfaceContainerHigh"
+    app:shapeAppearanceOverlay="?attr/shapeAppearanceCornerExtraLarge"
+    app:contentPaddingLeft="@dimen/margin_horizontal"
+    app:contentPaddingRight="@dimen/margin_horizontal"
+    app:contentPaddingTop="12dp"
+    app:contentPaddingBottom="12dp"
     app:strokeWidth="0dp">
 
     <LinearLayout

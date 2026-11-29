@@ -1,13 +1,13 @@
 package rikka.shizuku.server
 
+import android.os.Binder
 import android.os.Bundle
 import android.os.IBinder
-import android.os.Process
 import android.os.ServiceManager
 import android.util.Log
 import af.shizuku.server.INetworkGovernorPlus
 import rikka.hidden.compat.ActivityManagerApis
-import rikka.hidden.compat.PackageManagerApis
+import af.shizuku.common.compat.Android17Compat
 import rikka.shizuku.server.api.IContentProviderUtils
 import rikka.shizuku.server.util.InputValidationUtils
 import af.shizuku.common.util.UserHandleCompat
@@ -39,7 +39,7 @@ class NetworkGovernorPlusImpl : INetworkGovernorPlus.Stub() {
             }
         } else null
         
-        val userId = UserHandleCompat.getUserId(Process.myUid())
+        val userId = UserHandleCompat.getUserId(Binder.getCallingUid())
         try {
             val provider = ActivityManagerApis.getContentProviderExternal("settings", userId, null, "com.android.shell")
             if (provider != null) {
@@ -67,8 +67,8 @@ class NetworkGovernorPlusImpl : INetworkGovernorPlus.Stub() {
             val asInterface = stub.getMethod("asInterface", IBinder::class.java)
             val service = asInterface.invoke(null, binder) ?: return false
 
-            val userId = UserHandleCompat.getUserId(Process.myUid())
-            val ai = PackageManagerApis.getApplicationInfoNoThrow(packageName, 0, userId)
+            val userId = UserHandleCompat.getUserId(Binder.getCallingUid())
+            val ai = Android17Compat.getApplicationInfo(packageName, 0L, userId)
                 ?: return false
             val uid = ai.uid
 
@@ -81,7 +81,7 @@ class NetworkGovernorPlusImpl : INetworkGovernorPlus.Stub() {
             val method = service.javaClass.getMethod("setUidPolicy", Int::class.java, Int::class.java)
             method.invoke(service, uid, policy)
             true
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             false
         }
     }
@@ -94,15 +94,15 @@ class NetworkGovernorPlusImpl : INetworkGovernorPlus.Stub() {
             val asInterface = stub.getMethod("asInterface", IBinder::class.java)
             val service = asInterface.invoke(null, binder) ?: return false
 
-            val userId = UserHandleCompat.getUserId(Process.myUid())
-            val ai = PackageManagerApis.getApplicationInfoNoThrow(packageName, 0, userId)
+            val userId = UserHandleCompat.getUserId(Binder.getCallingUid())
+            val ai = Android17Compat.getApplicationInfo(packageName, 0L, userId)
                 ?: return false
             val uid = ai.uid
 
             val method = service.javaClass.getMethod("getUidPolicy", Int::class.java)
             val policy = method.invoke(service, uid) as Int
             policy != 0
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             false
         }
     }
