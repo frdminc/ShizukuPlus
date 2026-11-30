@@ -15,6 +15,7 @@ on:
   pull_request:
     branches:
       - master
+      - fleet
     paths-ignore:
       - '**.md'
       - 'docs/**'
