@@ -1,0 +1,63 @@
+#!/usr/bin/env python3
+"""Publish a revision for unsigned Android CI on the frdminc GitHub fork."""
+import argparse
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+
+REPOSITORY = "https://github.com/frdminc/ShizukuPlus.git"
+WORKFLOWS = ".github/workflows"
+RECEIPT = f"{WORKFLOWS}/ci-run.yml"
+SECURITY = (f"{WORKFLOWS}/gitguardian.yaml", f"{WORKFLOWS}/security.yml")
+
+
+def git(*args, env=None):
+    return subprocess.check_output(["git", *args], text=True, env=env).strip()
+
+
+def build_revision(target, control):
+    # Normal commits already have the canonical workflows. Push their exact SHA.
+    files = git("ls-tree", "-d", target, WORKFLOWS)
+    if files == git("ls-tree", "-d", control, WORKFLOWS):
+        return target
+
+    # Older trees may lack a receipt, or carry their own push-triggered workflows.
+    # Build a synthetic child using a separate index, preserving source gitlinks.
+    # Install just the trusted CI and security workflows from fork master.
+    with tempfile.TemporaryDirectory() as tmp:
+        env = dict(os.environ, GIT_INDEX_FILE=str(Path(tmp) / "index"))
+        git("read-tree", target, env=env)
+        git("rm", "-r", "-f", "--cached", "--ignore-unmatch", "--", WORKFLOWS, env=env)
+        for name in (RECEIPT, *SECURITY):
+            blob = git("rev-parse", "--verify", f"{control}:{name}")
+            git("update-index", "--add", "--cacheinfo", f"100644,{blob},{name}", env=env)
+        tree = git("write-tree", env=env)
+    # Repeated invocations for the same source and workflow content are idempotent.
+    stamp = git("show", "-s", "--format=%cI", target)
+    identity = dict(os.environ, GIT_AUTHOR_DATE=stamp, GIT_COMMITTER_DATE=stamp,
+                    GIT_AUTHOR_NAME="Shizuku+ CI", GIT_COMMITTER_NAME="Shizuku+ CI",
+                    GIT_AUTHOR_EMAIL="ci@localhost", GIT_COMMITTER_EMAIL="ci@localhost")
+    return git("commit-tree", tree, "-p", target, "-m", f"CI for {target}", env=identity)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("ref", nargs="?", default="HEAD", help="local Git revision")
+    parser.add_argument("--dry-run", action="store_true", help="show the proposed ref without pushing")
+    args = parser.parse_args()
+    target = git("rev-parse", "--verify", "--end-of-options", f"{args.ref}^{{commit}}")
+    control = git("ls-remote", "--exit-code", REPOSITORY, "refs/heads/master").split()[0]
+    if subprocess.run(["git", "cat-file", "-e", control], stderr=subprocess.DEVNULL).returncode:
+        git("fetch", "--no-tags", "--no-write-fetch-head", REPOSITORY, control)
+    # Fail before publishing if master has no version of the receipt workflow yet.
+    git("cat-file", "-e", f"{control}:{RECEIPT}")
+    commit = build_revision(target, control)
+    ref = f"refs/heads/ci/run/integration-{commit}"
+    print(f"Source {target}\nGitHub status SHA {commit}\nRef {ref}", flush=True)
+    if not args.dry_run:
+        subprocess.run(["git", "push", REPOSITORY, f"{commit}:{ref}"], check=True)
+
+
+if __name__ == "__main__":
+    main()

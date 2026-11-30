@@ -1,0 +1,89 @@
+name: CI run
+
+# The publisher snapshots these trusted workflow files into an isolated CI ref.
+on:
+  push:
+    branches:
+      - 'ci/run/**'
+      - '!ci/run/managed-artifact-*'
+      - '!ci/run/legacy-portability-*'
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: "Full SHA of the reviewed CI revision to rerun on GitHub"
+        type: string
+        required: true
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    if: github.event_name == 'workflow_dispatch' || vars.SHIZUKUPLUS_HYADES_ANDROID != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+    steps:
+      - name: Validate manual revision
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+        run: '[[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]'
+
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.source_sha || github.sha }}
+          persist-credentials: false
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Pre-push guard (static checks only, no Gradle)
+        env:
+          SKIP_GRADLE_CHECK: '1'
+        run: bash pre-push-guard/scripts/pre_push_check.sh
+
+      - name: Setup Java
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+        with:
+          cache-disabled: ${{ github.event_name == 'workflow_dispatch' }}
+
+      - name: Accept SDK licenses
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+
+      - name: Format check
+        id: formatting
+        continue-on-error: true
+        run: ./gradlew :manager:spotlessCheck
+      - name: Capture formatting changes
+        if: steps.formatting.outcome == 'failure'
+        run: |
+          ./gradlew :manager:spotlessApply
+          git diff --binary > /tmp/format.patch
+      - name: Upload format patch
+        if: steps.formatting.outcome == 'failure'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: format
+          path: /tmp/format.patch
+      - name: Compile and test
+        run: ./gradlew --continue :manager:testShizukuplusDebugUnitTest :server:testDebugUnitTest :database:testDebugUnitTest :manager:assembleDropinDebug
+      - name: Android lint
+        run: ./gradlew :manager:lint
+      - name: Check formatting result
+        if: steps.formatting.outcome == 'failure'
+        run: exit 1
+      - name: Reports
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: reports
+          path: |
+            **/build/reports/**
+            **/build/test-results/**
