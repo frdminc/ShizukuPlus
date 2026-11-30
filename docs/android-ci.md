@@ -2,7 +2,7 @@
 
 PRs targeting `master` keep the existing GitHub path filters. To test a local commit independently, run `scripts/github-ci-run HEAD` from a checkout containing that commit. The command prints the GitHub status SHA and publishes an immutable `ci/run/integration-…` branch. Use `--dry-run` to inspect the proposed ref. Older source trees get a synthetic child containing the current fork CI and security workflow files. The source commit and submodule revisions stay in that child's history. Managed release-candidate and legacy portability branches retain their own jobs.
 
-With the repository Actions variable `SHIZUKUPLUS_HYADES_ANDROID` set to `true`, the automatic GitHub Gradle jobs are skipped. Read `hyades/android-pr` on the PR head or `hyades/android-branch` on the pushed SHA for the build result and Forgejo link. A skipped GitHub job is only a receipt. Before a cutover, verify that a passing run, a failed run, and an obsolete revision all get their correct status. The signing and release workflows continue on GitHub.
+With the repository Actions variable `SHIZUKUPLUS_HYADES_ANDROID` set to `true`, the automatic GitHub Gradle jobs are skipped for routine CI branches and PRs from this same repository. Outside PRs and PRs with unknown source repository continue through the existing GitHub runner. Read `hyades/android-pr` on the PR head or `hyades/android-branch` on the pushed SHA for the build result and Forgejo link. A skipped GitHub job is only a receipt. Before a cutover, verify that a passing run, a failed run, and an obsolete revision all get their correct status. The signing and release workflows continue on GitHub.
 
 ## Run the GitHub fallback
 
