@@ -127,6 +127,7 @@ def db_open(path):
     db = sqlite3.connect(path, isolation_level=None)
     db.row_factory = sqlite3.Row
     db.executescript("""
+        CREATE TABLE IF NOT EXISTS terminal_refresh (job_id INTEGER PRIMARY KEY, sequence INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS diffs (number INTEGER, head TEXT, base TEXT, code INTEGER, PRIMARY KEY(number,head,base));
         CREATE TABLE IF NOT EXISTS gate_heads_v2 (target TEXT,head TEXT,identity TEXT NOT NULL,PRIMARY KEY(target,head));
         CREATE TABLE IF NOT EXISTS config (name TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -306,7 +307,9 @@ def recover(db, job):
     db.execute("UPDATE jobs SET phase='running',run_id=? WHERE id=?", (int(matches_found[0]["id"]), job["id"]))
 
 
-def observe(db, job):
+def run_evidence(job):
+    if not job["run_id"]:
+        raise ValueError("Missing dispatch run ID")
     run = fj(f"actions/runs/{job['run_id']}")
     if int(run["id"]) != job["run_id"] or not matches(job, run):
         raise ValueError("Run identity disagrees with dispatch journal")
@@ -318,12 +321,24 @@ def observe(db, job):
         phase = "failed"
     elif status == "success":
         jobs = fj(f"actions/runs/{job['run_id']}/jobs")
-        complete = (len(jobs) == 1 and jobs[0]["name"] == "android" and jobs[0]["status"] == "success"
-                    and int(jobs[0]["run_id"]) == job["run_id"])
-        valid_base = job["mode"] == "pr" or job["base"] == job["head"]
-        phase = "passed" if complete and valid_base else "failed"
+        if (len(jobs) != 1 or jobs[0]["name"] != "android" or int(jobs[0]["run_id"]) != job["run_id"]):
+            phase = "incomplete"
+        elif jobs[0]["status"] in RUN_STATES:
+            phase = "running"
+        else:
+            valid_base = job["mode"] == "pr" or job["base"] == job["head"]
+            phase = "passed" if jobs[0]["status"] == "success" and valid_base else "failed"
     else:
         raise ValueError("Unknown Forgejo run state")
+    if job["url"] and url != job["url"]:
+        raise ValueError("Forgejo run URL changed")
+    return phase, url
+
+
+def observe(db, job):
+    phase, url = run_evidence(job)
+    if phase == "incomplete":
+        phase = "failed"
     outcome = phase if phase in ("passed", "failed") else None
     db.execute("UPDATE jobs SET phase=?,url=?,outcome=? WHERE id=?", (phase, url, outcome, job["id"]))
 
@@ -341,7 +356,46 @@ def publish(db, job, state, description):
     db.execute("INSERT OR REPLACE INTO published VALUES(?,?,?)", (*key, value))
 
 
-def report(db, refs):
+def refreshed_verdict(job):
+    """Recheck completed work without placing it back into the dispatch queue."""
+    try:
+        phase, url = run_evidence(job)
+    except ApiError as exc:
+        if exc.code == 404:
+            return ("error", "Forgejo evidence is missing", job["url"])
+        return ("pending", "Forgejo evidence unavailable; relay will retry", job["url"])
+    except (ValueError, TypeError, KeyError):
+        return ("error", "Forgejo evidence did not match the recorded run", job["url"])
+    except (OSError, subprocess.SubprocessError):
+        return ("pending", "Forgejo evidence unavailable; relay will retry", job["url"])
+    if phase == "passed":
+        return ("success", "Android checks passed on Hyades", url)
+    if phase == "incomplete":
+        return ("error", "Expected Forgejo Android job is missing or mismatched", url)
+    if phase == "failed":
+        return ("failure", "Android checks failed on Hyades", url)
+    return ("pending", "Forgejo run is awaiting a completed Android job", url)
+
+
+def refresh_one_terminal(db, refs):
+    # PRs owned by the required gate are refreshed every tick by hyades_verdict.
+    # Revisit one other currently referenced result per tick, least recently checked first.
+    required = required_blob(db)
+    rows = db.execute("""SELECT jobs.* FROM jobs LEFT JOIN terminal_refresh ON jobs.id=job_id
+                         WHERE phase IN ('passed','failed') ORDER BY coalesce(sequence,0),jobs.id""")
+    for job in rows:
+        if (required and job["mode"] == "pr") or not current(job, refs):
+            continue
+        state, detail, url = refreshed_verdict(job)
+        if state == "success" and not current(job, live_refs(db)):
+            state, detail = "error", "Revision superseded"
+        publish(db, dict(job, url=url), state, detail)
+        db.execute("""INSERT OR REPLACE INTO terminal_refresh SELECT ?,coalesce(max(sequence),0)+1
+                      FROM terminal_refresh""", (job["id"],))
+        break
+
+
+def report(db, refs, observed_id=None):
     # Same SHA, new PR base: the active result wins over its superseded predecessor.
     chosen = {}
     required = required_blob(db)
@@ -360,7 +414,8 @@ def report(db, refs):
                 continue
             publish(db, job, "error", "Revision superseded")
         elif phase == "passed":
-            publish(db, job, "success", "Android checks passed on Hyades")
+            if job["id"] == observed_id:
+                publish(db, job, "success", "Android checks passed on Hyades")
         elif phase == "rejected":
             publish(db, job, "error", "Forgejo rejected the workflow dispatch")
         elif phase == "uncertain":
@@ -370,7 +425,8 @@ def report(db, refs):
         elif phase == "missing":
             publish(db, job, "error", "Forgejo run missing; relay is waiting for reconciliation")
         elif phase == "failed":
-            publish(db, job, "failure", "Android checks failed on Hyades")
+            if job["id"] == observed_id:
+                publish(db, job, "failure", "Android checks failed on Hyades")
         else:
             publish(db, job, "pending", "Waiting for Hyades Android checks")
 
@@ -383,6 +439,7 @@ def tick(db, paused=False):
             db.execute("UPDATE jobs SET phase='paused' WHERE id=?", (job["id"],))
         elif not current(job, refs):
             db.execute("UPDATE jobs SET phase='obsolete' WHERE id=?", (job["id"],))
+    refresh_one_terminal(db, refs)
     report(db, refs)
     active = db.execute("SELECT * FROM jobs WHERE phase IN ('sending','uncertain','running','missing')").fetchall()
     if len(active) > 1:
@@ -410,7 +467,7 @@ def tick(db, paused=False):
                     db.execute("UPDATE jobs SET phase='missing' WHERE id=?", (job["id"],))
                     report(db, refs)
                 raise
-            report(db, refs)
+            report(db, refs, observed_id=job["id"])
         return
     job = db.execute("SELECT * FROM jobs WHERE phase='queued' ORDER BY id LIMIT 1").fetchone()
     if job:
@@ -593,10 +650,8 @@ def hyades_verdict(db, head, base, paused):
         db.execute("UPDATE jobs SET phase=outcome WHERE id=?", (job["id"],))
         job = db.execute("SELECT * FROM jobs WHERE id=?", (job["id"],)).fetchone()
     if job and job["pin"] == config(db, "pin") and job["url"]:
-        if job["phase"] == "passed" and job["outcome"] == "passed":
-            return ("success", "Android checks passed on Hyades for the exact PR head and base", job["url"])
-        if job["phase"] == "failed":
-            return ("failure", "Android checks failed on Hyades", job["url"])
+        if job["phase"] in ("passed", "failed") and job["outcome"] == job["phase"]:
+            return refreshed_verdict(job)
     if paused:
         return ("pending", "Hyades paused; select GitHub routing for rollback", None)
     if not job:

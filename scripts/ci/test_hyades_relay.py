@@ -148,6 +148,26 @@ class RelayTest(unittest.TestCase):
         self.assertEqual(len(self.calls), 1)
         self.assertIn("success", self.states(1))
 
+    def test_completed_branch_refresh_downgrades_missing_evidence_without_redispatch(self):
+        self.branch(1)
+        self.tick()
+        self.runs[1001]["status"] = "success"
+        self.tick()
+        self.assertEqual(self.states(1)[-1], "success")
+        self.missing = True
+        self.branch(2, "independent")
+        self.tick()
+        self.assertEqual(self.states(1)[-1], "error")
+        self.assertEqual(len(self.calls), 2)
+        self.missing = False
+        self.runs[1001]["status"] = "running"
+        self.tick()
+        self.assertEqual(self.states(1)[-1], "pending")
+        self.runs[1001]["status"] = "failure"
+        self.tick()
+        self.assertEqual(self.states(1)[-1], "failure")
+        self.assertEqual(len(self.calls), 2)
+
     def test_missing_run_holds_queue_and_marks_sha_error(self):
         self.pr(1)
         self.tick()
