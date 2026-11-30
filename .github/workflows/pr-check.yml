@@ -1,9 +1,21 @@
 name: PR Check
+run-name: hyades-pr ${{ github.event.pull_request.number || 'manual' }} ${{ github.event.pull_request.base.sha || inputs.base_sha }} ${{ github.event.pull_request.head.sha || 'manual' }} ${{ inputs.source_sha || github.sha }}
 
 on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: "Reviewed commit to test (for a PR use its test merge SHA)"
+        required: true
+        type: string
+      base_sha:
+        description: "Full SHA of the corresponding comparison base"
+        required: true
+        type: string
   pull_request:
     branches:
       - master
+      - fleet
     paths-ignore:
       - '**.md'
       - 'docs/**'
@@ -17,21 +29,41 @@ permissions:
 
 # A newer push to the same PR replaces the run that is still going.
 concurrency:
-  group: pr-check-${{ github.event.pull_request.number }}
+  group: pr-check-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
 jobs:
   lint-and-build:
+    # Preserve the PR event receipt for the off-host relay without allocating a runner.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      github.repository != 'frdminc/ShizukuPlus' ||
+      github.event.pull_request.head.repo.full_name != 'frdminc/ShizukuPlus' ||
+      vars.SHIZUKUPLUS_HYADES_ANDROID != 'true'
+    env:
+      BASE_SHA: ${{ github.event.pull_request.base.sha || inputs.base_sha }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
+      - name: Validate manual revision
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+        run: |
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ && "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]]
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          ref: ${{ inputs.source_sha || github.sha }}
+          persist-credentials: false
           submodules: 'recursive'
           fetch-depth: 0
 
+      - name: Verify comparison base
+        run: git merge-base --is-ancestor "$BASE_SHA" HEAD
+
       - name: Cache Android SDK
+        if: github.event_name != 'workflow_dispatch'
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
@@ -50,13 +82,13 @@ jobs:
       # Informational: earlier issue fixes this PR touches, listed in the run summary.
       - name: Regression watch
         continue-on-error: true
-        run: bash scripts/dev/regression-watch.sh origin/${{ github.base_ref }} >> "$GITHUB_STEP_SUMMARY"
+        run: bash scripts/dev/regression-watch.sh "$BASE_SHA" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Check translations
         run: |
           python3 scripts/i18n/check_translations.py
           python3 scripts/i18n/check_arrays.py
-          python3 scripts/i18n/check_shrink.py --base origin/${{ github.base_ref }}
+          python3 scripts/i18n/check_shrink.py --base "$BASE_SHA"
 
       - name: Setup Java
         uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
@@ -66,6 +98,8 @@ jobs:
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+        with:
+          cache-disabled: ${{ github.event_name == 'workflow_dispatch' }}
 
       - name: Accept SDK Licenses
         run: yes | /usr/local/lib/android/sdk/cmdline-tools/latest/bin/sdkmanager --licenses > /dev/null || true
