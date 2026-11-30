@@ -80,7 +80,7 @@ class RelayTest(unittest.TestCase):
         relay.tick(self.db)
 
     def branch(self, head, name="proof"):
-        self.refs["branch:ci/run/" + name] = ("branch", oid(head), oid(100))
+        self.refs["branch:ci/run/" + name] = ("branch", oid(head), oid(head))
 
     def pr(self, head, base=10, number=1):
         self.refs["pr:" + str(number)] = ("pr", oid(head), oid(base))
@@ -91,7 +91,7 @@ class RelayTest(unittest.TestCase):
     def test_passing_result_binds_actual_web_url_and_sha(self):
         self.branch(1)
         self.tick()
-        self.assertEqual(self.calls[0]["inputs"], relay.inputs({"mode":"branch","head":oid(1),"base":oid(100)}))
+        self.assertEqual(self.calls[0]["inputs"], relay.inputs({"mode":"branch","head":oid(1),"base":oid(1)}))
         self.runs[1001]["status"] = "success"
         self.tick()
         self.tick()
@@ -232,6 +232,14 @@ class RelayTest(unittest.TestCase):
         with patch.object(relay, "receipts", side_effect=relay.ApiError("gh", 403)):
             self.tick()
         self.assertEqual(len(self.calls), 1)
+
+    def test_branch_probe_dispatches_pushed_tree_even_when_master_differs(self):
+        branches = [{"name": "master", "commit": {"sha": oid(99)}},
+                    {"name": "ci/run/proof", "commit": {"sha": oid(1)}}]
+        with patch.object(relay, "gh", side_effect=[[branches], [[]]]):
+            self.refs = real_snapshot()
+        self.tick()
+        self.assertEqual(self.calls[0]["inputs"], {"source_sha": oid(1), "base_sha": oid(1), "mode": "branch"})
 
     def test_fork_pr_and_unknown_repo_excluded_from_snapshot_and_receipts(self):
         prs = [{"number": n, "head": {"sha": oid(n), "repo": repo}, "base": {"ref": "master", "sha": oid(99)}}

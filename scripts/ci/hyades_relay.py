@@ -77,7 +77,7 @@ def snapshot():
     branches = {b["name"]: sha(b["commit"]["sha"]) for page in gh("branches?per_page=100", pages=True) for b in page}
     for name, head in branches.items():
         if branch_eligible(name):
-            refs["branch:" + name] = ("branch", head, branches["master"])
+            refs["branch:" + name] = ("branch", head, head)
     for page in gh("pulls?state=open&base=master&per_page=100", pages=True):
         for pr in page:
             if not internal_pr(pr):
@@ -263,6 +263,10 @@ def run_url(run):
 
 
 def dispatch(db, job):
+    if job["mode"] == "branch" and job["base"] != job["head"]:
+        # Only an unsent intent can be repaired. Keep sent input tuples immutable for recovery.
+        db.execute("UPDATE jobs SET base=head WHERE id=? AND phase='queued'", (job["id"],))
+        job = db.execute("SELECT * FROM jobs WHERE id=?", (job["id"],)).fetchone()
     pin = config(db, "pin")
     if sha(fj("branches/" + BRANCH)["commit"]["id"]) != pin:
         raise RuntimeError("Trusted workflow branch moved; review and update the installed relay pin")
@@ -314,7 +318,8 @@ def observe(db, job):
         jobs = fj(f"actions/runs/{job['run_id']}/jobs")
         complete = (len(jobs) == 1 and jobs[0]["name"] == "android" and jobs[0]["status"] == "success"
                     and int(jobs[0]["run_id"]) == job["run_id"])
-        phase = "passed" if complete else "failed"
+        valid_base = job["mode"] == "pr" or job["base"] == job["head"]
+        phase = "passed" if complete and valid_base else "failed"
     else:
         raise ValueError("Unknown Forgejo run state")
     outcome = phase if phase in ("passed", "failed") else None
