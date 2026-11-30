@@ -25,3 +25,5 @@ To restore automatic GitHub checks, set `SHIZUKUPLUS_HYADES_ANDROID` to `false` 
 The [Forgejo mirror](https://forgejo.mit.edu/djbclark/shizukuplus-ci) keeps its trusted workflow on `hyades` and exact source refs at `refs/mirrors/github/master` and `refs/mirrors/github/fleet`. The scheduler runs `scripts/ci/hyades_mirror.py` independently of the build relay. It verifies both tips after each update.
 
 The r3480 two-profile canary is a manual [GitHub workflow](https://github.com/frdminc/ShizukuPlus/actions/workflows/profile-canary.yml). The [Hyades probe](https://forgejo.mit.edu/djbclark/shizukuplus-ci/actions/runs/1) found no KVM device. The GitHub check starts a clean emulator and verifies the public APK digest before testing signer enrollment, denial, and revocation.
+
+The Hyades workflow verifies that the build JVM loads the loopback shim before it starts Gradle.
