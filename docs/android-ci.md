@@ -20,4 +20,8 @@ The comparison base must be an ancestor of the revision being tested. For a revi
 gh workflow run ci-run.yml -R frdminc/ShizukuPlus --ref master -f source_sha=CI_REVISION_SHA
 ```
 
-To restore automatic GitHub checks for future events, set the repository Actions variable `SHIZUKUPLUS_HYADES_ANDROID` to `false` and suspend the relay. Dispatch the fallback for any in-flight commit that still needs a result.
+To restore automatic GitHub checks, set `SHIZUKUPLUS_HYADES_ANDROID` to `false` and pause new Forgejo dispatches using the relay's pause file. Keep the scheduled relay running so it can verify GitHub results and post the required status. For existing PRs, dispatch the fallback on their current test merge and base as shown above. A missing result blocks a merge into `master`. See the [relay operations guide](../scripts/ci/hyades-relay.md).
+
+The [Forgejo mirror](https://forgejo.mit.edu/djbclark/shizukuplus-ci) keeps its trusted workflow on `hyades` and exact source refs at `refs/mirrors/github/master` and `refs/mirrors/github/fleet`. The scheduler runs `scripts/ci/hyades_mirror.py` independently of the build relay. It verifies both tips after each update.
+
+The r3480 two-profile canary is a manual [GitHub workflow](https://github.com/frdminc/ShizukuPlus/actions/workflows/profile-canary.yml). The [Hyades probe](https://forgejo.mit.edu/djbclark/shizukuplus-ci/actions/runs/1) found no KVM device. The GitHub check starts a clean emulator and verifies the public APK digest before testing signer enrollment, denial, and revocation.
