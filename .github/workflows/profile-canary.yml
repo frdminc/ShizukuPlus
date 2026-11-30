@@ -1,14 +1,7 @@
 name: Two-profile release canary
-on:
-  push:
-    branches: [ci/profile-canary-3480]
-    paths:
-      - 'scripts/profile-canary/prepare.sh'
-      - 'scripts/profile-canary/ui/**'
-      - '.github/workflows/profile-canary.yml'
+on: workflow_dispatch
 permissions:
   contents: read
-  actions: read
 jobs:
   emulator:
     if: github.repository == 'frdminc/ShizukuPlus'
@@ -17,25 +10,23 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
+          # r3480 release test harness and ephemeral client sources
+          ref: 70680a6a3d66b10890123387480f32458080b88f
           persist-credentials: false
           submodules: recursive
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          github-token: ${{ github.token }}
-          run-id: 46286878457
-          name: verified-fleet-dropin
-          path: candidate
-      - name: Download isolated clients and public fingerprints
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          github-token: ${{ github.token }}
-          run-id: 46291190045
-          name: profile-clients
-          path: fixtures
       - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
         with:
           distribution: temurin
           java-version: '21'
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
+      - name: Build disposable test clients
+        run: bash scripts/profile-canary/client/build.sh fixtures
+      - name: Download the verified public r3480 release
+        run: |
+          mkdir -p candidate
+          curl --fail --location --silent --show-error --retry 3 --output candidate/shizuku-dropin.apk \
+            https://github.com/frdminc/ShizukuPlus/releases/download/13.7.0.r3480/ShizukuPlus-Drop-In-13.7.0.r3480.apk
+          echo 'f6d81c6032841257cd5b94d224dba0bd75f69aa1fa9e57c84eac5a6aa99aec33  candidate/shizuku-dropin.apk' | sha256sum --check
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -48,6 +39,7 @@ jobs:
           target: google_apis
           arch: x86_64
           profile: pixel_2
+          force-avd-creation: true
           disable-animations: true
           emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect
           script: bash scripts/profile-canary/ui/run.sh
@@ -57,4 +49,4 @@ jobs:
         with:
           name: profile-evidence
           path: evidence/
-          if-no-files-found: warn
+          if-no-files-found: error
