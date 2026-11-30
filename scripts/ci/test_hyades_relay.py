@@ -241,6 +241,22 @@ class RelayTest(unittest.TestCase):
         self.tick()
         self.assertEqual(self.calls[0]["inputs"], {"source_sha": oid(1), "base_sha": oid(1), "mode": "branch"})
 
+    def test_old_unsent_branch_tuple_is_repaired_before_dispatch(self):
+        self.branch(1)
+        self.db.execute("INSERT INTO jobs(mode,head,base,phase) VALUES('branch',?,?,'queued')", (oid(1), oid(99)))
+        self.tick()
+        self.assertEqual(self.calls[0]["inputs"]["base_sha"], oid(1))
+
+    def test_historical_invalid_running_tuple_cannot_turn_green(self):
+        self.branch(1)
+        self.db.execute("INSERT INTO jobs(mode,head,base,pin,phase,run_id) VALUES('branch',?,?,?,'running',1001)",
+                        (oid(1), oid(99), self.pin))
+        self.forgejo("actions/workflows/android.yml/dispatches",
+                     {"inputs": {"mode": "branch", "source_sha": oid(1), "base_sha": oid(99)}})
+        self.runs[1001]["status"] = "success"
+        self.tick()
+        self.assertEqual(self.states(1)[-1], "failure")
+
     def test_fork_pr_and_unknown_repo_excluded_from_snapshot_and_receipts(self):
         prs = [{"number": n, "head": {"sha": oid(n), "repo": repo}, "base": {"ref": "master", "sha": oid(99)}}
                for n, repo in enumerate(({"full_name": relay.GITHUB}, {"full_name": "other/user"}, None), 1)]
