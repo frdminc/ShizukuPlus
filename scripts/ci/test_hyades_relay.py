@@ -236,6 +236,18 @@ class RelayTest(unittest.TestCase):
         self.assertEqual(self.states(50), ["error"])
         self.assertFalse(self.calls)
 
+    def test_resume_dispatches_a_still_current_previously_queued_branch(self):
+        self.pr(1)
+        self.tick()
+        self.branch(2)
+        self.tick()
+        self.runs[1001]["status"] = "success"
+        relay.tick(self.db, paused=True)
+        self.assertEqual(len(self.calls), 1)
+        self.tick()
+        self.tick()
+        self.assertEqual([call["inputs"]["source_sha"] for call in self.calls], [oid(1), oid(2)])
+
     def test_paused_baselines_new_changes_and_drains_active_run(self):
         self.pr(1)
         self.tick()

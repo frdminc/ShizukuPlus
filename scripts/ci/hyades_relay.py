@@ -434,11 +434,16 @@ def report(db, refs, observed_id=None):
 def tick(db, paused=False):
     refs = live_refs(db)
     discover(db, refs, paused)
-    for job in db.execute("SELECT * FROM jobs WHERE phase='queued'").fetchall():
-        if paused:
-            db.execute("UPDATE jobs SET phase='paused' WHERE id=?", (job["id"],))
-        elif not current(job, refs):
-            db.execute("UPDATE jobs SET phase='obsolete' WHERE id=?", (job["id"],))
+    waiting = db.execute("SELECT * FROM jobs WHERE phase='queued' OR (mode='branch' AND phase='paused')")
+    for job in waiting.fetchall():
+        if not current(job, refs):
+            phase = "obsolete"
+        elif paused:
+            phase = "paused"
+        else:
+            phase = "queued"
+        if job["phase"] != phase:
+            db.execute("UPDATE jobs SET phase=? WHERE id=?", (phase, job["id"]))
     refresh_one_terminal(db, refs)
     report(db, refs)
     active = db.execute("SELECT * FROM jobs WHERE phase IN ('sending','uncertain','running','missing')").fetchall()
