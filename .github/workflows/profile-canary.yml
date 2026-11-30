@@ -1,0 +1,52 @@
+name: Two-profile release canary
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  emulator:
+    if: github.repository == 'frdminc/ShizukuPlus'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          # r3480 release test harness and ephemeral client sources
+          ref: 70680a6a3d66b10890123387480f32458080b88f
+          persist-credentials: false
+          submodules: recursive
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
+      - name: Build disposable test clients
+        run: bash scripts/profile-canary/client/build.sh fixtures
+      - name: Download the verified public r3480 release
+        run: |
+          mkdir -p candidate
+          curl --fail --location --silent --show-error --retry 3 --output candidate/shizuku-dropin.apk \
+            https://github.com/frdminc/ShizukuPlus/releases/download/13.7.0.r3480/ShizukuPlus-Drop-In-13.7.0.r3480.apk
+          echo 'f6d81c6032841257cd5b94d224dba0bd75f69aa1fa9e57c84eac5a6aa99aec33  candidate/shizuku-dropin.apk' | sha256sum --check
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Start disposable Android with a work profile
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_2
+          force-avd-creation: true
+          disable-animations: true
+          emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect
+          script: bash scripts/profile-canary/ui/run.sh
+      - name: Save emulator evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: profile-evidence
+          path: evidence/
+          if-no-files-found: error
