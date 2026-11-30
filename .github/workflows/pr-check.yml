@@ -1,4 +1,5 @@
 name: PR Check
+run-name: hyades-pr ${{ github.event.pull_request.number || 'manual' }} ${{ github.event.pull_request.base.sha || inputs.base_sha }} ${{ github.event.pull_request.head.sha || 'manual' }} ${{ inputs.source_sha || github.sha }}
 
 on:
   workflow_dispatch:
