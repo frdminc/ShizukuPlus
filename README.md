@@ -1,3 +1,7 @@
+> **Upstream development and official downloads:** [ShizukuPlus](https://github.com/thejaustin/ShizukuPlus). The companion client library is [ShizukuPlus-API](https://github.com/thejaustin/ShizukuPlus-API). Open product issues and submit changes in the relevant upstream repository.
+>
+> This contributor fork also hosts the [managed r3480 Drop-In](https://github.com/frdminc/ShizukuPlus/releases/tag/13.7.0.r3480) for existing fleet installations. It uses the fleet signing identity. See the [migration guide](https://github.com/frdminc/ShizukuPlus/blob/fleet/docs/migrate-from-tendcf.md) before changing distribution.
+
 <div align="center">
 [[[ UPDATE ]]]
 
