@@ -60,7 +60,7 @@ A backup with no Watchdog setting in it restores the Watchdog as off.
 - **Per-device consent:** crash reporting and the accessibility service. You're asked again on each device.
 - **Runtime state:** caches, update-check times, one-time migration flags, the server's auth token.
 
-Clearing the manager's app data removes its saved enrollments. A running server can still apply the last list it received until the manager synchronizes a replacement or the server restarts. To withdraw signer-based access, remove the certificate while connected and confirm synchronization. See [Client signer policies](managed-signer-policy.md).
+Clearing the manager's app data removes its saved enrollments. A running server can still apply the last list it received until the manager synchronizes a replacement or the server restarts. To withdraw a profile's enrollment, remove the certificate while connected and confirm synchronization. A separate app permission or a signer trusted by the managed build can still allow access. See [Client signer policies](managed-signer-policy.md).
 
 For settings stored as preferences, see `EXCLUDED_KEYS` in [`SettingsBackupManager.kt`](../manager/src/main/java/af/shizuku/manager/utils/SettingsBackupManager.kt). `SECRET_KEYS` in the same file is the list that stays out of everything except the encrypted export.
 
