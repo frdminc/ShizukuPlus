@@ -13,6 +13,12 @@ adb shell input keyevent KEYCODE_WAKEUP
 adb shell wm dismiss-keyguard
 # The emulator's wireless debugging consent would cover the dialogs under test.
 adb shell svc wifi disable || true
+# The manager's own ADB start needs a route to adbd. Wireless debugging cannot be paired on a headless
+# emulator (run 7: "Not connected to any wireless network. Not enabling adbwifi"), so use the
+# manager's TCP mode (default port 5555), which needs no Wi-Fi: adbd listens on loopback TCP.
+adb tcpip 5555 || true
+sleep 5
+adb wait-for-device
 args=(--fixtures "$FIXTURES" --evidence "$EVIDENCE")
 [[ -n $SCENARIOS ]] && args+=(--scenarios "$SCENARIOS")
 rc=0

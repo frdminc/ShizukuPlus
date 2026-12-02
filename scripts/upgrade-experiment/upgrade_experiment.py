@@ -302,11 +302,12 @@ def dismiss_adb_dialog_if_any():
 
 def start_attempt_markers():
     """Counts of start attempts the manager logged since logcat was cleared (retry-loop evidence)."""
-    text = adb("logcat", "-d", "-s", "ShizukuStateMachine:D", "AdbStartNotification:I", "BootCompleteReceiver:I", check=False)
+    text = adb("logcat", "-d", "-s", "ShizukuStateMachine:D", "AdbStartNotification:I", "BootCompleteReceiver:I", "AdbStartWorker:I", check=False)
     return {"starting_transitions": len(re.findall(r"\bSTARTING\b", text)),
             "background_start_unsupported": text.count("Background start not supported"),
             "start_skipped": text.count("Start skipped"),
             "boot_receiver_triggers": text.count("Triggered by"),
+            "adb_start_worker_runs": text.count("AdbStartWorker: doWork"),
             "lines": len(text.splitlines())}
 
 
