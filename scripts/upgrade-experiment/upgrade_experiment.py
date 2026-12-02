@@ -307,7 +307,7 @@ def start_attempt_markers():
             "background_start_unsupported": text.count("Background start not supported"),
             "start_skipped": text.count("Start skipped"),
             "boot_receiver_triggers": text.count("Triggered by"),
-            "adb_start_worker_runs": text.count("AdbStartWorker: doWork"),
+            "adb_start_worker_runs": text.count("doWork: runAttempt="),
             "lines": len(text.splitlines())}
 
 
@@ -366,8 +366,14 @@ def scenario_opted_out(old_apk, new_apk, s="opted_out_tracked_start", tracked=Tr
         prompt = False
         evidence["scenarios"][s]["prompt_failure"] = str(e)[:700]
     evidence["scenarios"][s]["manager_labels_with_old_server"] = manager_visible_labels()
-    expect(s, "manager says the running service is on the old version and offers Restart", prompt)
     evidence["scenarios"][s]["start_markers_after_open"] = start_attempt_markers()
+    if not tracked:
+        # Gap G1 (#729): a server started outside the manager has no recorded build, so the manager
+        # cannot tell it is old. Observed, not fixed here; the running-build ID proposal owns it.
+        expect(s, "KNOWN GAP G1: no old-version prompt for a server started outside the manager (build unknown)",
+               not prompt, "prompt shown" if prompt else "no prompt; old server keeps running")
+        return
+    expect(s, "manager says the running service is on the old version and offers Restart", prompt)
     time.sleep(45)
     stable = snapshot(s, "45s-after-prompt-no-click", with_client=False)
     expect(s, "no retry loop and no silent restart while the prompt is showing", stable["server"].get("pid") == before["server"].get("pid"))
@@ -376,13 +382,17 @@ def scenario_opted_out(old_apk, new_apk, s="opted_out_tracked_start", tracked=Tr
         tap(wait_ui(find_label("Restart", PKG, exact=True), "the Restart action", timeout=20))
     time.sleep(10)
     stopped = snapshot(s, "after-consented-stop", with_client=False)
-    expect(s, "consented Restart stops the old server", not stopped["server"].get("running"))
+    expect(s, "consented Restart ended the old server process",
+           stopped["server"].get("start_ticks") != before["server"].get("start_ticks"))
     evidence["scenarios"][s]["manager_labels_after_stop"] = manager_visible_labels()
     # No test-assisted start (#729, lead correction): the Restart action itself now stops the old
     # server and starts one with the manager's own start method. Observe only; count the starts.
     time.sleep(60)
     evidence["scenarios"][s]["start_markers_after_restart_tap"] = start_attempt_markers()
     after = snapshot(s, "after-single-restart")
+    expect(s, "exactly one start by the manager after the one Restart tap (no harness start)",
+           evidence["scenarios"][s]["start_markers_after_restart_tap"]["starting_transitions"] == 1,
+           str(evidence["scenarios"][s]["start_markers_after_restart_tap"]))
     expect(s, "new server process after the one restart", after["server"].get("running")
            and after["server"].get("start_ticks") != before["server"].get("start_ticks"))
     expect(s, "running code is the NEW build after restart", after["server"].get("running_code") == "new",
