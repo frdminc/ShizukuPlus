@@ -1,0 +1,92 @@
+name: Android 17 local-network consent
+
+# Drives Android's real local-network prompt on a disposable API 37.0 emulator (issue #727):
+# prompt pending, Deny, explicit retry, Allow, authorized reconnect, and a denial Android will not
+# repeat. Two builds: targetSdk 37 (Android asks) and the shipping targetSdk 36 (Android grants a
+# legacy app implicitly). Manual, or when this test itself changes; it is not part of every PR.
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [master]
+    paths:
+      - 'scripts/ci/android17_consent.py'
+      - 'scripts/ci/target-sdk-37.init.gradle'
+      - '.github/workflows/android17-consent.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android17-consent-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  consent:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          submodules: 'recursive'
+          fetch-depth: 0
+
+      - name: Setup Java
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+
+      # Throwaway key, same as release-smoke.yml: the APKs are never uploaded as releases.
+      - name: Create signing.properties (throwaway key)
+        run: |
+          cat <<'EOF' > signing.properties
+          KEYSTORE_PASSWORD=android
+          KEYSTORE_ALIAS=androiddebugkey
+          KEYSTORE_ALIAS_PASSWORD=android
+          KEYSTORE_FILE=../debug.jks
+          EOF
+          keytool -genkeypair -v -keystore debug.jks -storepass android \
+            -alias androiddebugkey -keypass android \
+            -keyalg RSA -keysize 2048 -validity 1 \
+            -dname "CN=Consent Test, O=CI, C=US" 2>/dev/null
+
+      - name: Build the targetSdk 37 and targetSdk 36 debug APKs
+        run: |
+          yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          export GRADLE_OPTS="-Xmx4g -XX:MaxMetaspaceSize=512m"
+          mkdir -p apks
+          ./gradlew :manager:assembleShizukuplusDebug --stacktrace
+          cp "$(ls manager/build/outputs/apk/shizukuplus/debug/*.apk | head -1)" apks/target36.apk
+          ./gradlew -I scripts/ci/target-sdk-37.init.gradle :manager:assembleShizukuplusDebug --stacktrace
+          cp "$(ls manager/build/outputs/apk/shizukuplus/debug/*.apk | head -1)" apks/target37.apk
+          ls -l apks
+
+      - name: Enable KVM hardware acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      # google_apis, not the Play image (no adb root there) and not ps16k (this app is not the
+      # subject of a 16 KB page-size test). emulator-runner runs each script line in its own shell.
+      - name: Drive the consent prompt on API 37.0
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: 37.0
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect
+          disable-animations: true
+          script: bash scripts/ci/android17-run.sh
+
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: android17-consent-evidence
+          path: consent-logs/
