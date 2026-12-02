@@ -63,6 +63,8 @@ jobs:
           mkdir -p apks
           ./gradlew :manager:assembleShizukuplusDebug --stacktrace
           cp "$(ls manager/build/outputs/apk/shizukuplus/debug/*.apk | head -1)" apks/target36.apk
+          # The first build leaves a generated asset in src/main/assets that the second would add again.
+          rm -f manager/src/main/assets/rish_shizuku.dex
           ./gradlew -I scripts/ci/target-sdk-37.init.gradle :manager:assembleShizukuplusDebug --stacktrace
           cp "$(ls manager/build/outputs/apk/shizukuplus/debug/*.apk | head -1)" apks/target37.apk
           ls -l apks
