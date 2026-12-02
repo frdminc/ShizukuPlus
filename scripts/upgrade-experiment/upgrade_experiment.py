@@ -449,7 +449,8 @@ def main():
     out_dir = Path(args.evidence)
     out_dir.mkdir(parents=True, exist_ok=True)
     serial = subprocess.run(["adb", "get-serialno"], capture_output=True, text=True).stdout.strip()
-    assert re.fullmatch(r"emulator-\d+", serial), f"refusing to run on {serial!r}: emulators only"
+    if not re.fullmatch(r"emulator-\d+", serial):  # not an assert: python -O would drop it
+        raise SystemExit(f"refusing to run on {serial!r}: emulators only")
     os.environ["ANDROID_SERIAL"] = serial
 
     global NEW_VERSION, OLD_VERSION
