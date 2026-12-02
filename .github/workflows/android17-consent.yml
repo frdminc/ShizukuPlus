@@ -91,6 +91,7 @@ jobs:
           set -eu
           mkdir -p consent-logs
           SDK="${ANDROID_HOME}"
+          export PATH="$SDK/platform-tools:$SDK/emulator:$PATH"
           yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
           "$SDK/cmdline-tools/latest/bin/sdkmanager" --install emulator platform-tools "$IMAGE" > consent-logs/sdkmanager.log 2>&1
           echo no | "$SDK/cmdline-tools/latest/bin/avdmanager" create avd -n api37 -k "$IMAGE" -d pixel_6 --force
