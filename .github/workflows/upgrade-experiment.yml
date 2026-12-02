@@ -51,6 +51,10 @@ jobs:
           mkdir -p upgrade-fixtures
           tools=$(printf '%s\n' "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
           build() {
+            # Run 1 failed with "Duplicate resources" on assets/rish_shizuku.dex: the shell module
+            # writes it into manager/src/main/assets while the manager merges assets. Produce the
+            # bundled assets first, in their own invocation.
+            ./gradlew :shell:assembleDebug :manager:copyCompatApkDebug :manager:copyDhizukuCompatApkDebug --no-configuration-cache --stacktrace
             ./gradlew :manager:assembleDropinDebug --no-configuration-cache --stacktrace
             apk=$(find manager/build/outputs/apk/dropin/debug -name '*.apk' | head -1)
             cp "$apk" "upgrade-fixtures/$1.apk"
