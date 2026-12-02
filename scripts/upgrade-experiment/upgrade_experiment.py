@@ -38,6 +38,7 @@ fixtures = Path(".")
 HASHES = {}  # "old"/"new" -> SHA-256 of that build's APK
 NEW_VERSION = None
 OLD_VERSION = None
+PATHS = {}  # class-path APK of a build -> "old"/"new", learned from `pm path` when that build is installed
 
 
 def adb(*args, timeout=60, check=True, stdin=None):
@@ -122,10 +123,17 @@ def client_state():
 
 def snapshot(scenario, label_, with_client=True):
     snap = {"label": label_, "time": time.strftime("%H:%M:%S"), "installed": installed(), "server": server_identity()}
+    inst = snap["installed"]
+    if inst["apk"] and inst["version_code"] == OLD_VERSION:
+        PATHS.setdefault(inst["apk"], "old")
+    if inst["apk"] and inst["version_code"] == NEW_VERSION:
+        PATHS.setdefault(inst["apk"], "new")
     srv = snap["server"]
     if srv.get("running"):
         srv["mapped_sha256"] = mapped_sha256(srv["pid"], srv["class_path"]) if srv["class_path"] else None
-        srv["running_code"] = next((c for c, h in HASHES.items() if h == srv["mapped_sha256"]), None)
+        by_hash = next((c for c, h in HASHES.items() if h == srv["mapped_sha256"]), None)
+        srv["running_code_by_hash"] = by_hash
+        srv["running_code"] = PATHS.get(srv["class_path"]) or by_hash
         srv["class_path_is_installed_apk"] = srv["class_path"] == snap["installed"]["apk"]
     if with_client:
         snap["client"] = client_state()
@@ -185,7 +193,7 @@ def find_label(text, package=None, exact=False):
 
 
 def open_manager():
-    adb("shell", "monkey", "-p", PKG, "-c", "android.intent.category.LAUNCHER", "1", check=False)
+    adb("shell", "am", "start", "-n", f"{PKG}/af.shizuku.manager.LauncherAlias", check=False)
 
 
 def manager_visible_labels():
