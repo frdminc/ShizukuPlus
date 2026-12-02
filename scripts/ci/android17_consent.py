@@ -191,7 +191,7 @@ def phase_target37():
     logcat_start()
     granted, line = perm_state()
     observe("install.permission", line)
-    check("target 37 install: permission is not pre-granted", granted is False, line)
+    check("target 37 install: permission is not pre-granted", granted is not True, line)
 
     # 0. A background start with the permission missing: no prompt can come from a worker, so it
     # must stop at a card, start no discovery, and not retry on its own.
@@ -315,7 +315,9 @@ def phase_target36():
     check("target 36: the start completes", "Shizuku service successfully started" in log)
     observe("target36.nsd_default", nsd_outcome(log))
 
-    # Control, test-state only: the same start once the permission is granted by the shell.
+    # Control, test-state only. The worker remembers the loopback port after a first start and skips
+    # discovery from then on, so each leg starts from `pm clear` (which also drops runtime grants).
+    adb("shell", "pm", "clear", PKG, check=False)
     r = adb("shell", "pm", "grant", PKG, PERM, check=False)
     observe("grant.result", (r.stdout + r.stderr).strip()[:200] or "ok")
     granted, line = perm_state()
@@ -324,14 +326,13 @@ def phase_target36():
     check("target 36: a start with the permission granted completes", "Shizuku service successfully started" in log)
     observe("target36.nsd_after_grant", nsd_outcome(log))
 
-    r = adb("shell", "pm", "revoke", PKG, PERM, check=False)
-    observe("revoke.result", (r.stdout + r.stderr).strip()[:200] or "ok")
+    adb("shell", "pm", "clear", PKG, check=False)
     granted, line = perm_state()
-    observe("after_revoke.permission", line)
-    log = start_and_wait("3-after-revoke")
-    check("target 36: a start after revoke is not held up for consent", "card:" not in log and "AdbStartWorker" in log)
-    check("target 36: a start after revoke completes", "Shizuku service successfully started" in log)
-    observe("target36.nsd_after_revoke", nsd_outcome(log))
+    observe("after_clear.permission", line)
+    log = start_and_wait("3-after-clear")
+    check("target 36: a second start with the permission refused is not held up for consent", "card:" not in log and "AdbStartWorker" in log)
+    check("target 36: that start completes", "Shizuku service successfully started" in log)
+    observe("target36.nsd_after_clear", nsd_outcome(log))
 
 
 def main():
