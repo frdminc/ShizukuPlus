@@ -62,7 +62,11 @@ object LocalNetworkConsent {
     ) {
         val p = prefs(context)
         val permanent = p.getBoolean(DENIED, false) && !rationaleStillShown
-        p.edit().putBoolean(DENIED, true).putBoolean(PERMANENT, permanent).apply()
+        p
+            .edit()
+            .putBoolean(DENIED, true)
+            .putBoolean(PERMANENT, permanent)
+            .apply()
         report(context, denied = true, permanent = permanent)
     }
 
