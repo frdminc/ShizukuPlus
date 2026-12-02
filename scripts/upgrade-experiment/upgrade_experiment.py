@@ -377,9 +377,10 @@ def scenario_opted_out(old_apk, new_apk, s="opted_out_tracked_start", tracked=Tr
     stopped = snapshot(s, "after-consented-stop", with_client=False)
     expect(s, "consented Restart stops the old server", not stopped["server"].get("running"))
     evidence["scenarios"][s]["manager_labels_after_stop"] = manager_visible_labels()
-    # The prompt's action only stops the old server; the user's normal start comes next. The shell
-    # starter stands in for it here because the emulator cannot show adbd's pairing consent.
-    log(f"[{s}] normal start: {start_server_with_shell_starter()!r}")
+    # No test-assisted start (#729, lead correction): the Restart action itself now stops the old
+    # server and starts one with the manager's own start method. Observe only; count the starts.
+    time.sleep(60)
+    evidence["scenarios"][s]["start_markers_after_restart_tap"] = start_attempt_markers()
     after = snapshot(s, "after-single-restart")
     expect(s, "new server process after the one restart", after["server"].get("running")
            and after["server"].get("start_ticks") != before["server"].get("start_ticks"))
