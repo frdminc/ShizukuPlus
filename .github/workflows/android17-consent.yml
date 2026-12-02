@@ -6,6 +6,8 @@ name: Android 17 local-network consent
 # legacy app implicitly). Manual, or when this test itself changes; it is not part of every PR.
 on:
   workflow_dispatch:
+  push:
+    branches: ['experiment/727-**']
   pull_request:
     branches: [master]
     paths:
