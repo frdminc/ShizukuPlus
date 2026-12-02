@@ -28,9 +28,13 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  consent:
+  build:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ['36', '37']
     steps:
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -61,18 +65,35 @@ jobs:
             -keyalg RSA -keysize 2048 -validity 1 \
             -dname "CN=Consent Test, O=CI, C=US" 2>/dev/null
 
-      - name: Build the targetSdk 37 and targetSdk 36 debug APKs
+      # One Gradle build per job: two in one checkout trip over the first one's generated rish asset.
+      - name: Build the targetSdk ${{ matrix.target }} debug APK
         run: |
           yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
           export GRADLE_OPTS="-Xmx4g -XX:MaxMetaspaceSize=512m"
           mkdir -p apks
-          ./gradlew :manager:assembleShizukuplusDebug --stacktrace
-          cp "$(ls manager/build/outputs/apk/shizukuplus/debug/*.apk | head -1)" apks/target36.apk
-          # The first build leaves a generated asset in src/main/assets that the second would add again.
-          rm -f manager/src/main/assets/rish_shizuku.dex
-          ./gradlew -I scripts/ci/target-sdk-37.init.gradle :manager:assembleShizukuplusDebug --stacktrace
-          cp "$(ls manager/build/outputs/apk/shizukuplus/debug/*.apk | head -1)" apks/target37.apk
-          ls -l apks
+          INIT=""
+          [ "${{ matrix.target }}" = 37 ] && INIT="-I scripts/ci/target-sdk-37.init.gradle"
+          ./gradlew $INIT :manager:assembleShizukuplusDebug --stacktrace
+          cp "$(ls manager/build/outputs/apk/shizukuplus/debug/*.apk | head -1)" "apks/target${{ matrix.target }}.apk"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: apk-target${{ matrix.target }}
+          path: apks/target${{ matrix.target }}.apk
+
+  consent:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          path: apks
+          pattern: apk-target*
+          merge-multiple: true
 
       - name: Enable KVM hardware acceleration
         run: |
