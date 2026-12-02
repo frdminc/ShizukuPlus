@@ -373,7 +373,7 @@ class AdbStartWorker(
             timber.log.Timber
                 .tag("AdbStartWorker")
                 .w("doWork: waiting for the user to allow local network access")
-            LocalNetworkConsent.report(applicationContext)
+            LocalNetworkConsent.reportPending(applicationContext)
             if (ShizukuStateMachine.get() == ShizukuStateMachine.State.STARTING) {
                 ShizukuStateMachine.set(ShizukuStateMachine.State.STOPPED)
             }

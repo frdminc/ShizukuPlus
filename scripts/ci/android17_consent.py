@@ -172,11 +172,29 @@ def settle(seconds=4):
     time.sleep(seconds)
 
 
+def background_start():
+    """The notification's "Attempt now": a worker start, which cannot show a prompt itself."""
+    adb("shell", "am", "start", "-n", f"{PKG}/af.shizuku.manager.receiver.NotifAttemptActivity", check=False)
+
+
 def phase_target37():
     logcat_start()
     granted, line = perm_state()
     observe("install.permission", line)
     check("target 37 install: permission is not pre-granted", granted is False, line)
+
+    # 0. A background start with the permission missing: no prompt can come from a worker, so it
+    # must stop at a card, start no discovery, and not retry on its own.
+    logcat_start()
+    background_start()
+    settle(30)
+    log = logcat_get("0-background")
+    check(
+        "background start: stops at the consent card",
+        re.search(r"LocalNetworkConsent.*card: denied=false permanent=false", log) is not None,
+    )
+    check("background start: no discovery started", "onDiscoveryStarted" not in log)
+    check("background start: not retried", log.count("waiting for the user to allow local network access") == 1)
 
     # 1. Pending: the prompt is up and nothing has started behind it.
     start_consent()
@@ -270,6 +288,13 @@ def phase_target36():
     observe("revoke.result", (r.stdout + r.stderr).strip()[:200])
     granted, line = perm_state()
     observe("after_revoke.permission", line)
+    # The shipping target is never asked, whatever the permission bit says.
+    logcat_start()
+    background_start()
+    settle(20)
+    log = logcat_get("2-after-revoke")
+    check("target 36: a start after revoke is not held up for consent", "card:" not in log)
+    check("target 36: a start after revoke still reaches discovery", "onDiscoveryStarted" in log)
 
 
 def main():

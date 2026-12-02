@@ -12,8 +12,13 @@ on:
     branches: [master]
     paths:
       - 'scripts/ci/android17_consent.py'
+      - 'scripts/ci/android17-run.sh'
       - 'scripts/ci/target-sdk-37.init.gradle'
       - '.github/workflows/android17-consent.yml'
+      - 'manager/src/main/java/af/shizuku/manager/adb/LocalNetworkConsent*.kt'
+      - 'manager/src/main/java/af/shizuku/manager/adb/LocalNetworkPermission.kt'
+      - 'manager/src/main/java/af/shizuku/manager/worker/AdbStartWorker.kt'
+      - 'manager/src/main/AndroidManifest.xml'
 
 permissions:
   contents: read
@@ -75,18 +80,35 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      # google_apis, not the Play image (no adb root there) and not ps16k (this app is not the
-      # subject of a 16 KB page-size test). emulator-runner runs each script line in its own shell.
-      - name: Drive the consent prompt on API 37.0
-        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
-        with:
-          api-level: 37.0
-          target: google_apis
-          arch: x86_64
-          profile: pixel_6
-          emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect
-          disable-animations: true
-          script: bash scripts/ci/android17-run.sh
+      # reactivecircus/android-emulator-runner cannot name API 37.0: it installs `platforms;android-37`,
+      # which does not exist (the package is android-37.0), and stops. So the image is installed and
+      # booted here. google_apis, not the Play image (no adb root there) and not ps16k (this is not a
+      # 16 KB page-size test). One step, so the emulator outlives nothing it should not.
+      - name: Boot API 37.0 and drive the consent prompt
+        env:
+          IMAGE: 'system-images;android-37.0;google_apis;x86_64'
+        run: |
+          set -eu
+          mkdir -p consent-logs
+          SDK="${ANDROID_HOME}"
+          yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          "$SDK/cmdline-tools/latest/bin/sdkmanager" --install emulator platform-tools "$IMAGE" > consent-logs/sdkmanager.log 2>&1
+          echo no | "$SDK/cmdline-tools/latest/bin/avdmanager" create avd -n api37 -k "$IMAGE" -d pixel_6 --force
+          setsid nohup "$SDK/emulator/emulator" -avd api37 -no-window -no-audio -no-boot-anim -no-snapshot \
+            -gpu swiftshader_indirect -no-metrics > consent-logs/emulator.log 2>&1 &
+          timeout 300 adb wait-for-device
+          booted=""
+          for i in $(seq 1 120); do
+            booted="$(timeout 20 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)"
+            [ "$booted" = 1 ] && break
+            sleep 5
+          done
+          [ "$booted" = 1 ] || { echo "emulator did not finish booting"; tail -30 consent-logs/emulator.log; exit 1; }
+          adb shell settings put global window_animation_scale 0
+          adb shell settings put global transition_animation_scale 0
+          adb shell settings put global animator_duration_scale 0
+          adb shell input keyevent 82
+          bash scripts/ci/android17-run.sh
 
       - name: Upload evidence
         if: always()

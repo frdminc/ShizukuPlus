@@ -23,8 +23,8 @@ class LocalNetworkConsentActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val permission = LocalNetworkPermission.required()
-        if (permission == null || LocalNetworkPermission.granted(this)) {
-            // Allowed in the meantime (App info, Service Doctor): just carry on.
+        if (permission == null || LocalNetworkConsent.isSatisfied(this)) {
+            // Allowed in the meantime (App info, Service Doctor), or not asked on this OS/target.
             proceed()
             return
         }
@@ -39,9 +39,10 @@ class LocalNetworkConsentActivity : ComponentActivity() {
             return
         }
         val permission = LocalNetworkPermission.required()
-        // First denial: Android will ask again. A denial it will not repeat shows no prompt at all.
-        val permanent = permission != null && !shouldShowRequestPermissionRationale(permission)
-        LocalNetworkConsent.report(applicationContext, denied = true, permanent = permanent)
+        LocalNetworkConsent.onDenied(
+            applicationContext,
+            rationaleStillShown = permission != null && shouldShowRequestPermissionRationale(permission),
+        )
         finish()
     }
 
