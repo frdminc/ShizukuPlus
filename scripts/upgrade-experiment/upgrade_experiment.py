@@ -86,13 +86,16 @@ def server_identity():
     # Field 22 (starttime, clock ticks since boot) follows the ")" that closes the command name.
     ticks = stat.rsplit(")", 1)[-1].split()[19] if ")" in stat else None
     cmd = sh(f"cat /proc/{pid}/cmdline | tr '\\0' ' '", check=False)
-    cp = re.search(r"-Djava\.class\.path=(\S+)", cmd)
-    class_path = cp.group(1) if cp else None
-    exists = class_path is not None and adb("shell", f"test -e {class_path} && echo yes || echo no", check=False) == "yes"
+    # The starter renames the process (--nice-name), so cmdline no longer shows the class path; the
+    # kernel's own record of which APK is mapped is the identity. After a replacement it reads
+    # "<random>==deleted==/base.apk (deleted)".
     maps = sh(f"grep -E 'base\\.apk' /proc/{pid}/maps | head -3", check=False)
+    mp = re.search(r"(/data/app/\S+?/base\.apk)( \(deleted\))?", maps)
+    class_path = mp.group(1) if mp else None
+    exists = bool(mp) and not mp.group(2)
     return {"running": True, "pids": pids, "pid": pid, "start_ticks": ticks,
             "class_path": class_path, "class_path_exists": exists,
-            "maps_mark_deleted": "(deleted)" in maps, "maps_sample": maps.splitlines()[:2]}
+            "maps_mark_deleted": bool(mp and mp.group(2)), "maps_sample": maps.splitlines()[:2]}
 
 
 def mapped_sha256(pid, class_path):
@@ -133,7 +136,15 @@ def snapshot(scenario, label_, with_client=True):
         srv["mapped_sha256"] = mapped_sha256(srv["pid"], srv["class_path"]) if srv["class_path"] else None
         by_hash = next((c for c, h in HASHES.items() if h == srv["mapped_sha256"]), None)
         srv["running_code_by_hash"] = by_hash
-        srv["running_code"] = PATHS.get(srv["class_path"]) or by_hash
+        inst_ver = snap["installed"]["version_code"]
+        if srv["class_path"] == snap["installed"]["apk"]:
+            code = "old" if inst_ver == OLD_VERSION else "new" if inst_ver == NEW_VERSION else None
+        elif srv["maps_mark_deleted"] or srv["class_path"] in PATHS:
+            # The mapped APK is no longer the installed one: it is the build that was replaced.
+            code = PATHS.get(srv["class_path"], "old")
+        else:
+            code = None
+        srv["running_code"] = by_hash or code
         srv["class_path_is_installed_apk"] = srv["class_path"] == snap["installed"]["apk"]
     if with_client:
         snap["client"] = client_state()
@@ -194,6 +205,18 @@ def find_label(text, package=None, exact=False):
 
 def open_manager():
     adb("shell", "am", "start", "-n", f"{PKG}/af.shizuku.manager.LauncherAlias", check=False)
+    time.sleep(5)
+    # A new build opens its "What's New" sheet over Home; close it so Home's own status is visible.
+    for _ in range(4):
+        try:
+            texts = [label(n) for n in ui()]
+        except Exception:
+            continue
+        if any("What's New" in x or "Choose your changelog" in x for x in texts):
+            sh("input keyevent 4")
+            time.sleep(1.5)
+        else:
+            break
 
 
 def manager_visible_labels():
