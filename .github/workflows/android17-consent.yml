@@ -101,7 +101,7 @@ jobs:
           [ -x "$SDK/cmdline-tools/latest-2/bin/avdmanager" ] && CT="$SDK/cmdline-tools/latest-2"
           echo "using $CT" >> consent-logs/sdkmanager.log
           "$CT/bin/sdkmanager" --sdk_root="$SDK" --install emulator platform-tools "$IMAGE" >> consent-logs/sdkmanager.log 2>&1
-          echo no | "$CT/bin/avdmanager" create avd -n api37 -k "$IMAGE" -d pixel_6 --force > consent-logs/avdmanager.log 2>&1 || { cat consent-logs/avdmanager.log; exit 1; }
+          "$CT/bin/avdmanager" --verbose create avd -n api37 -k "$IMAGE" --force < /dev/null > consent-logs/avdmanager.log 2>&1 || { rc=$?; echo "avdmanager exit $rc"; tr '\r' '\n' < consent-logs/avdmanager.log | tail -20; "$CT/bin/avdmanager" list target 2>&1 | tail -5; ls "$SDK/system-images/"*; exit 1; }
           "$SDK/emulator/emulator" -list-avds | grep -x api37
           setsid nohup "$SDK/emulator/emulator" -avd api37 -no-window -no-audio -no-boot-anim -no-snapshot \
             -gpu swiftshader_indirect -no-metrics > consent-logs/emulator.log 2>&1 &
