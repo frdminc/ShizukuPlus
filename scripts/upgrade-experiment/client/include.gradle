@@ -1,0 +1,5 @@
+// Mounted only for the disposable CI invocation; the client is not part of the product build.
+settingsEvaluated { settings ->
+    settings.include ':upgrade-client'
+    settings.project(':upgrade-client').projectDir = new File(System.getenv('UPGRADE_CLIENT_PROJECT'))
+}

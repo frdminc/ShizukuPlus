@@ -1,0 +1,97 @@
+name: Upgrade experiment (#729)
+
+# Manual only. Builds the Drop-In manager twice (the second build has one more commit, so a higher
+# versionCode, and the same debug signing key), then on a disposable emulator replaces the first with
+# the second in place while its server runs, and compares the installed build with the build the
+# server process is actually running. Evidence is uploaded as an artifact; see
+# scripts/upgrade-experiment/upgrade_experiment.py.
+on:
+  push:
+    branches: ['ci/upgrade-729-**']
+  workflow_dispatch:
+    inputs:
+      api-level:
+        description: 'Emulator API level (system image must exist)'
+        default: '34'
+      target:
+        description: 'System image target'
+        default: 'google_apis'
+      scenarios:
+        description: 'Comma-separated scenarios (empty = all)'
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  upgrade:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          submodules: 'recursive'
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup Java
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+
+      - name: Build the old and the new manager (same debug key, versionCode + 1) and the client
+        run: |
+          yes | /usr/local/lib/android/sdk/cmdline-tools/latest/bin/sdkmanager --licenses > /dev/null 2>&1 || true
+          export GRADLE_OPTS="-Xmx4g -XX:MaxMetaspaceSize=512m"
+          mkdir -p upgrade-fixtures
+          tools=$(printf '%s\n' "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          build() {
+            ./gradlew :manager:assembleDropinDebug --no-configuration-cache --stacktrace
+            apk=$(find manager/build/outputs/apk/dropin/debug -name '*.apk' | head -1)
+            cp "$apk" "upgrade-fixtures/$1.apk"
+            "$tools/aapt" dump badging "upgrade-fixtures/$1.apk" | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" | head -1 > "upgrade-fixtures/$1.code"
+          }
+          build old
+          git -c user.name=ci -c user.email=ci@invalid commit --allow-empty -m "versionCode bump for the upgrade experiment"
+          build new
+          printf '{"old_version": %s, "new_version": %s}\n' "$(cat upgrade-fixtures/old.code)" "$(cat upgrade-fixtures/new.code)" > upgrade-fixtures/codes.json
+          cat upgrade-fixtures/codes.json
+          [ "$(cat upgrade-fixtures/new.code)" -gt "$(cat upgrade-fixtures/old.code)" ] || { echo "::error::new build is not newer"; exit 1; }
+          bash scripts/upgrade-experiment/build-client.sh upgrade-fixtures
+          sha256sum upgrade-fixtures/*.apk | tee upgrade-fixtures/sha256.txt
+
+      - name: Enable KVM hardware acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Run the upgrade experiment on a disposable emulator
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        env:
+          SCENARIOS: ${{ inputs.scenarios }}
+        with:
+          api-level: ${{ inputs.api-level || '34' }}
+          target: ${{ inputs.target || 'google_apis' }}
+          arch: x86_64
+          profile: pixel_2
+          force-avd-creation: true
+          disable-animations: true
+          emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect
+          script: bash scripts/upgrade-experiment/run.sh
+
+      - name: Save evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: upgrade-evidence-api${{ inputs.api-level || '34' }}
+          path: |
+            evidence/
+            upgrade-fixtures/sha256.txt
+            upgrade-fixtures/codes.json
+          if-no-files-found: warn

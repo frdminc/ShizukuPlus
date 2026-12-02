@@ -1,0 +1,17 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace = 'org.example.upgradeclient'
+    defaultConfig {
+        applicationId = 'org.example.upgradeclient'
+        versionCode = 1
+        versionName = '1'
+    }
+}
+
+dependencies {
+    implementation project(':api')
+    implementation project(':provider')
+}
