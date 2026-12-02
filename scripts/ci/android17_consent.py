@@ -283,6 +283,25 @@ def phase_target37():
     )
 
 
+def nsd_outcome(log):
+    """What NsdManager said to the app's discovery, from its own AdbMdns log lines."""
+    if "onDiscoveryStarted" in log:
+        return "started"
+    m = re.search(r"onStartDiscoveryFailed: \S+, (\d+)", log)
+    if m:
+        return "failed:" + m.group(1)
+    return "no-discovery-attempt"
+
+
+def start_and_wait(phase):
+    """A fresh process, one background start, then the log once the worker is done."""
+    adb("shell", "am", "force-stop", PKG, check=False)
+    logcat_start()
+    background_start()
+    log = wait_for(phase, "class=af.shizuku.manager.worker.AdbStartWorker", seconds=75)
+    return log
+
+
 def phase_target36():
     logcat_start()
     granted, line = perm_state()
@@ -291,18 +310,28 @@ def phase_target36():
     start_consent()
     nodes = wait_dialog("1-legacy", timeout=10)
     check("target 36: no prompt is shown", nodes is None)
-    log = wait_for("1-legacy", "onDiscoveryStarted")
-    check("target 36: the start reaches discovery without a prompt", "onDiscoveryStarted" in log)
+    log = wait_for("1-legacy", "class=af.shizuku.manager.worker.AdbStartWorker", seconds=75)
+    check("target 36: the start is not held up for consent", "card:" not in log and "AdbStartWorker" in log)
+    check("target 36: the start completes", "Shizuku service successfully started" in log)
+    observe("target36.nsd_default", nsd_outcome(log))
+
+    # Control, test-state only: the same start once the permission is granted by the shell.
+    r = adb("shell", "pm", "grant", PKG, PERM, check=False)
+    observe("grant.result", (r.stdout + r.stderr).strip()[:200] or "ok")
+    granted, line = perm_state()
+    observe("after_grant.permission", line)
+    log = start_and_wait("2-after-grant")
+    check("target 36: a start with the permission granted completes", "Shizuku service successfully started" in log)
+    observe("target36.nsd_after_grant", nsd_outcome(log))
+
     r = adb("shell", "pm", "revoke", PKG, PERM, check=False)
-    observe("revoke.result", (r.stdout + r.stderr).strip()[:200])
+    observe("revoke.result", (r.stdout + r.stderr).strip()[:200] or "ok")
     granted, line = perm_state()
     observe("after_revoke.permission", line)
-    # The shipping target is never asked, whatever the permission bit says.
-    logcat_start()
-    background_start()
-    log = wait_for("2-after-revoke", "onDiscoveryStarted")
-    check("target 36: a start after revoke is not held up for consent", "card:" not in log)
-    check("target 36: a start after revoke still reaches discovery", "onDiscoveryStarted" in log)
+    log = start_and_wait("3-after-revoke")
+    check("target 36: a start after revoke is not held up for consent", "card:" not in log and "AdbStartWorker" in log)
+    check("target 36: a start after revoke completes", "Shizuku service successfully started" in log)
+    observe("target36.nsd_after_revoke", nsd_outcome(log))
 
 
 def main():
