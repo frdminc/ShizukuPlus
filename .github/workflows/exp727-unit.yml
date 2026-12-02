@@ -1,0 +1,41 @@
+name: Experiment 727 unit checks (temporary)
+
+# Temporary, dropped before the upstream PR: the fork's master differs from upstream's, so a PR
+# here would not isolate this change. Runs what pr-check.yml runs, on the experiment branch.
+on:
+  push:
+    branches: ['experiment/727-**']
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          submodules: 'recursive'
+          fetch-depth: 0
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+      - name: Licenses
+        run: yes | /usr/local/lib/android/sdk/cmdline-tools/latest/bin/sdkmanager --licenses > /dev/null || true
+      - name: spotlessCheck
+        run: ./gradlew spotlessCheck
+      - name: Lint
+        run: ./gradlew :manager:lint
+      - name: Unit tests (manager)
+        run: ./gradlew :manager:testShizukuplusDebugUnitTest --stacktrace
+      - name: Upload reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: exp727-unit-reports
+          path: |
+            manager/build/test-results/
+            manager/build/reports/
