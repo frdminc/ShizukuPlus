@@ -16,8 +16,9 @@ adb shell svc wifi disable || true
 args=(--fixtures "$FIXTURES" --evidence "$EVIDENCE")
 [[ -n $SCENARIOS ]] && args+=(--scenarios "$SCENARIOS")
 rc=0
-python3 -u scripts/upgrade-experiment/upgrade_experiment.py "${args[@]}" 2>&1 | tee "$EVIDENCE/run.log" || true
-rc=${PIPESTATUS[0]}
+python3 -u scripts/upgrade-experiment/upgrade_experiment.py "${args[@]}" > "$EVIDENCE/run.log" 2>&1
+rc=$?
+cat "$EVIDENCE/run.log"
 adb logcat -d -t 4000 > "$EVIDENCE/logcat-tail.txt" || true
 adb shell getprop > "$EVIDENCE/getprop.txt" || true
 echo "rc=$rc" >> "$EVIDENCE/run.log"

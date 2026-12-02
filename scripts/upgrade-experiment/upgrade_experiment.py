@@ -249,11 +249,12 @@ def install_manager(apk, replace=False):
 
 
 def authorize_client():
-    adb("install", "-r", "-g", str(fixtures / "client.apk"), timeout=120)
+    adb("install", "-r", str(fixtures / "client.apk"), timeout=120)
     adb("shell", "am", "start", "-n", f"{CLIENT}/org.example.upgradeclient.ClientActivity", "--es", "mode", "request")
     allow = wait_ui(find_label("Allow all the time", PKG), "the manager's grant dialog", timeout=60)
     tap(allow)
     time.sleep(2)
+    evidence.setdefault("grant_path", "manager dialog: Allow all the time")
 
 
 def dismiss_adb_dialog_if_any():
