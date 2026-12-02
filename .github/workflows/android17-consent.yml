@@ -93,8 +93,12 @@ jobs:
           SDK="${ANDROID_HOME}"
           export PATH="$SDK/platform-tools:$SDK/emulator:$PATH"
           yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
-          "$SDK/cmdline-tools/latest/bin/sdkmanager" --install emulator platform-tools "$IMAGE" > consent-logs/sdkmanager.log 2>&1
-          echo no | "$SDK/cmdline-tools/latest/bin/avdmanager" create avd -n api37 -k "$IMAGE" -d pixel_6 --force
+          # The runner's cmdline-tools predate the repository XML version that lists API 37.0 images
+          # ("only understands SDK XML versions up to 3"); update them first, then everything else.
+          "$SDK/cmdline-tools/latest/bin/sdkmanager" --install "cmdline-tools;latest" > consent-logs/sdkmanager.log 2>&1
+          "$SDK/cmdline-tools/latest/bin/sdkmanager" --install emulator platform-tools "$IMAGE" >> consent-logs/sdkmanager.log 2>&1
+          echo no | "$SDK/cmdline-tools/latest/bin/avdmanager" create avd -n api37 -k "$IMAGE" -d pixel_6 --force > consent-logs/avdmanager.log 2>&1 || { cat consent-logs/avdmanager.log; exit 1; }
+          "$SDK/emulator/emulator" -list-avds | grep -x api37
           setsid nohup "$SDK/emulator/emulator" -avd api37 -no-window -no-audio -no-boot-anim -no-snapshot \
             -gpu swiftshader_indirect -no-metrics > consent-logs/emulator.log 2>&1 &
           timeout 300 adb wait-for-device
