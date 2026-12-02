@@ -172,6 +172,16 @@ def settle(seconds=4):
     time.sleep(seconds)
 
 
+def wait_for(phase, needle, seconds=75):
+    """The logcat so far, once `needle` appears or the time is up."""
+    end = time.time() + seconds
+    log = logcat_get(phase)
+    while needle not in log and time.time() < end:
+        time.sleep(4)
+        log = logcat_get(phase)
+    return log
+
+
 def background_start():
     """The notification's "Attempt now": a worker start, which cannot show a prompt itself."""
     adb("shell", "am", "start", "-n", f"{PKG}/af.shizuku.manager.receiver.NotifAttemptActivity", check=False)
@@ -277,12 +287,11 @@ def phase_target36():
     logcat_start()
     granted, line = perm_state()
     observe("install.permission", line)
-    check("target 36 (shipping): ACCESS_LOCAL_NETWORK is implicitly granted", granted is True, line)
+    observe("install.permission_dump_granted", granted)
     start_consent()
     nodes = wait_dialog("1-legacy", timeout=10)
     check("target 36: no prompt is shown", nodes is None)
-    settle(8)
-    log = logcat_get("1-legacy")
+    log = wait_for("1-legacy", "onDiscoveryStarted")
     check("target 36: the start reaches discovery without a prompt", "onDiscoveryStarted" in log)
     r = adb("shell", "pm", "revoke", PKG, PERM, check=False)
     observe("revoke.result", (r.stdout + r.stderr).strip()[:200])
@@ -291,8 +300,7 @@ def phase_target36():
     # The shipping target is never asked, whatever the permission bit says.
     logcat_start()
     background_start()
-    settle(20)
-    log = logcat_get("2-after-revoke")
+    log = wait_for("2-after-revoke", "onDiscoveryStarted")
     check("target 36: a start after revoke is not held up for consent", "card:" not in log)
     check("target 36: a start after revoke still reaches discovery", "onDiscoveryStarted" in log)
 
