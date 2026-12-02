@@ -293,9 +293,11 @@ open class HomeActivity :
             duration = Snackbar.LENGTH_INDEFINITE,
             actionText = getString(R.string.snackbar_action_restart),
             action = {
-                // Stop the stale server; the home UI then shows the normal Start flow, which
-                // launches a fresh server on the current build. Mirrors the existing Stop action.
-                ShizukuStateMachine.set(ShizukuStateMachine.State.STOPPING)
+                // Setting STOPPING alone never ended the server: nothing calls exit() for that
+                // state, so the old build kept running while the prompt said it was restarting
+                // (seen on an emulator, #729). Stop it for real and start one on this build,
+                // once, with the user's normal start method.
+                restartStaleServer()
             },
         )
     }

@@ -395,34 +395,33 @@ def scenario_opted_out(old_apk, new_apk, s="opted_out_tracked_start", tracked=Tr
     evidence["scenarios"][s]["start_markers_final"] = start_attempt_markers()
 
 
-def scenario_opted_in_no_start_method(old_apk, new_apk):
-    s = "opted_in_start_unavailable"
+def scenario_opted_in_auto_restart(old_apk, new_apk):
+    """Opted in to "Restart after an update": one replacement, one restart, no loop (#729)."""
+    s = "opted_in_auto_restart"
     prepare(s, old_apk, auto_restart=True, tracked_start=True)
-    before = snapshot(s, "before-upgrade")
+    before = snapshot(s, "before-upgrade", )
     expect(s, "running code is the OLD build before upgrade", before["server"].get("running_code") == "old")
     adb("logcat", "-c", check=False)
     install_manager(new_apk, replace=True)
     immediately = snapshot(s, "immediately-after-install")
-    expect(s, "old server still running right after install", immediately["server"].get("pid") == before["server"].get("pid"))
+    expect(s, "old server still running right after install, before any recovery",
+           immediately["server"].get("pid") == before["server"].get("pid") and immediately["server"].get("running_code") == "old")
     open_manager()
-    time.sleep(25)
-    attempted = snapshot(s, "25s-after-manager-open", with_client=False)
+    time.sleep(40)
+    after = snapshot(s, "40s-after-manager-open")
     evidence["scenarios"][s]["manager_labels_after_auto_restart"] = manager_visible_labels()
     first = start_attempt_markers()
-    evidence["scenarios"][s]["start_markers_25s"] = first
+    expect(s, "one restart replaced the server (new process, NEW build, APK equals installed)",
+           after["server"].get("running") and after["server"].get("pid") != before["server"].get("pid")
+           and after["server"].get("running_code") == "new" and after["server"].get("class_path_is_installed_apk") is True,
+           json.dumps({k: after["server"].get(k) for k in ("pid", "running_code")}))
+    expect(s, "client still granted without a new prompt", (after["client"] or "").startswith("GRANTED"), after["client"])
     time.sleep(90)
-    later = snapshot(s, "115s-after-manager-open", with_client=False)
+    later = snapshot(s, "130s-after-manager-open", with_client=False)
     second = start_attempt_markers()
-    evidence["scenarios"][s]["start_markers_115s"] = second
-    labels = " | ".join(manager_visible_labels())
-    expect(s, "status is truthful: either the old server still runs and is called old, or no server runs",
-           (later["server"].get("running") and later["server"].get("running_code") == "old" and SKEW_TEXT in labels)
-           or not later["server"].get("running"), labels[:300])
-    expect(s, "failed restart did not fabricate a new server", later["server"].get("running_code") in (None, "old"))
-    expect(s, "no retry loop: start attempts did not grow in the quiet 90s",
-           second["starting_transitions"] <= first["starting_transitions"] + 1 and second["background_start_unsupported"] <= first["background_start_unsupported"] + 1,
-           f"{first} -> {second}")
-    evidence["scenarios"][s]["server_after_25s"] = attempted["server"].get("running")
+    expect(s, "no retry loop: the server stayed the same and start attempts did not grow",
+           later["server"].get("pid") == after["server"].get("pid")
+           and second["starting_transitions"] <= first["starting_transitions"], f"{first} -> {second}")
 
 
 # ---- main -------------------------------------------------------------------------------------
@@ -432,7 +431,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--fixtures", required=True, help="dir with old.apk, new.apk, client.apk, codes.json")
     ap.add_argument("--evidence", default="evidence")
-    ap.add_argument("--scenarios", default="opted_out_tracked_start,opted_out_external_start,opted_in_start_unavailable")
+    ap.add_argument("--scenarios", default="opted_out_tracked_start,opted_out_external_start,opted_in_auto_restart")
     args = ap.parse_args()
     fixtures = Path(args.fixtures)
     out_dir = Path(args.evidence)
@@ -454,7 +453,7 @@ def main():
     scenarios = {
         "opted_out_tracked_start": scenario_opted_out,
         "opted_out_external_start": lambda o, n: scenario_opted_out(o, n, s="opted_out_external_start", tracked=False),
-        "opted_in_start_unavailable": scenario_opted_in_no_start_method,
+        "opted_in_auto_restart": scenario_opted_in_auto_restart,
     }
     failed = False
     for name in args.scenarios.split(","):
