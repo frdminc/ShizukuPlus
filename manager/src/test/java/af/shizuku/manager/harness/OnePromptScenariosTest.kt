@@ -150,6 +150,27 @@ class OnePromptScenariosTest {
         }
 
     @Test
+    fun `headless-force-while-running-clears-stale-marker-without-starting`() =
+        scenario {
+            userPresent()
+            keyOffered()
+            dialogAccepted()
+            check {
+                assertEquals(WorkInfo.State.SUCCEEDED, lastWork)
+                assertTrue("server up", serverRunning)
+                markerSetAt(now)
+
+                assertEquals("ALREADY_RUNNING", headlessStart(force = false).data)
+                assertNotNull("plain start keeps the marker", marker)
+
+                assertEquals("ALREADY_RUNNING", headlessStart(force = true).data)
+                assertNull("forced start clears the stale marker", marker)
+                assertEquals("no additional start", 1, startsRun)
+                expectOffers(1)
+            }
+        }
+
+    @Test
     fun `headless-force-clears-offers-once`() =
         scenario {
             val first = now
