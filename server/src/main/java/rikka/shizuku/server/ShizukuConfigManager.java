@@ -24,6 +24,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
+import java.util.function.Predicate;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -245,7 +246,25 @@ public class ShizukuConfigManager extends ConfigManager {
     private final Map<Integer, Long> lastRecheck = new HashMap<>();
     private static final long RECHECK_INTERVAL = 1000;
 
+    /** Whether an OS grant of the named permission may be taken as the user's allow (see the start-up scan). */
+    private final Predicate<String> trustedPermission;
+
+    /**
+     * For tests: no uid is the manager, and every permission but the never-defined legacy one
+     * counts as trusted.
+     */
+    @androidx.annotation.VisibleForTesting
+    ShizukuConfigManager() {
+        this(appId -> false, name -> !ServerConstants.PERMISSION_LEGACY.equals(name));
+    }
+
+    /** The server's constructor: a permission is trusted when {@link PermissionDefiners} says so. */
     public ShizukuConfigManager(IntPredicate isManagerAppId) {
+        this(isManagerAppId, name -> PermissionDefiners.isTrusted(name, isManagerAppId));
+    }
+
+    public ShizukuConfigManager(IntPredicate isManagerAppId, Predicate<String> trustedPermission) {
+        this.trustedPermission = trustedPermission;
         this.config = load();
 
         boolean changed = false;
@@ -261,7 +280,7 @@ public class ShizukuConfigManager extends ConfigManager {
         // a read that failed (the no-throw call answers a failure with an empty list).
         Set<Integer> readUsers = new HashSet<>();
 
-        for (int userId : UserManagerApis.getUserIdsNoThrow()) {
+        for (int userId : UserListCompat.getUserIdsNoThrow()) {
             List<PackageInfo> installed = InstalledPackagesCompat.getInstalledPackagesNoThrow(PackageManager.GET_PERMISSIONS, userId);
             if (!installed.isEmpty()) readUsers.add(userId);
             for (PackageInfo pi : installed) {
@@ -331,10 +350,13 @@ public class ShizukuConfigManager extends ConfigManager {
                 continue;
             }
 
+                // An OS grant only counts as the user's allow when a trusted package defines the
+                // permission as dangerous: a permission nobody trusted defines can be declared by
+                // any app as "normal" and is granted at install, which would be a silent allow.
+                // The legacy name is defined by nothing and is never accepted (as checkCallingPermission).
                 String activePerm = null;
-                if (ArraysKt.contains(pi.requestedPermissions, PERMISSION)) activePerm = PERMISSION;
-                else if (ArraysKt.contains(pi.requestedPermissions, ServerConstants.PERMISSION_LEGACY)) activePerm = ServerConstants.PERMISSION_LEGACY;
-                else if (ArraysKt.contains(pi.requestedPermissions, ServerConstants.PERMISSION_ORIGINAL)) activePerm = ServerConstants.PERMISSION_ORIGINAL;
+                if (ArraysKt.contains(pi.requestedPermissions, PERMISSION) && trustedPermission.test(PERMISSION)) activePerm = PERMISSION;
+                else if (ArraysKt.contains(pi.requestedPermissions, ServerConstants.PERMISSION_ORIGINAL) && trustedPermission.test(ServerConstants.PERMISSION_ORIGINAL)) activePerm = ServerConstants.PERMISSION_ORIGINAL;
 
                 if (activePerm == null) continue;
 
@@ -343,8 +365,8 @@ public class ShizukuConfigManager extends ConfigManager {
 
                 boolean allowed;
                 try {
-                    allowed = Android17Compat.checkPermission(activePerm, uid) == PackageManager.PERMISSION_GRANTED
-                            && PermissionDefiners.isTrusted(activePerm, isManagerAppId);
+                    // The trust check already ran above (trustedPermission).
+                    allowed = Android17Compat.checkPermission(activePerm, uid) == PackageManager.PERMISSION_GRANTED;
                 } catch (Throwable e) {
                     LOGGER.w("checkPermission");
                     continue;
@@ -986,6 +1008,51 @@ public class ShizukuConfigManager extends ConfigManager {
             if (config.autoGrantedPermissions == null || config.autoGrantedPermissions.isEmpty()) return;
             config.autoGrantedPermissions = new ArrayList<>();
             scheduleWriteLocked(true);
+        }
+    }
+
+    /** The feature flags stored for the next start; a copy. Empty when none were ever stored. */
+    public Map<String, Boolean> getSecurityFeatures() {
+        synchronized (this) {
+            return config.securityFeatures == null ? new HashMap<>() : new HashMap<>(config.securityFeatures);
+        }
+    }
+
+    /** The settings stored for the next start; a copy. Empty when none were ever stored. */
+    public Map<String, String> getSecuritySettings() {
+        synchronized (this) {
+            return config.securitySettings == null ? new HashMap<>() : new HashMap<>(config.securitySettings);
+        }
+    }
+
+    /**
+     * Stores a feature flag for the next start. Written at once, as a grant is: a restriction the
+     * user just turned on must not be lost to a stop or a crash soon after. Nothing is written when
+     * the value is the one already stored (the manager pushes every flag each time it connects).
+     */
+    public void setSecurityFeature(String key, boolean enabled) {
+        synchronized (this) {
+            if (config.securityFeatures == null) config.securityFeatures = new HashMap<>();
+            Boolean previous = config.securityFeatures.put(key, enabled);
+            if (previous == null || previous != enabled) {
+                scheduleWriteLocked(true);
+            }
+        }
+    }
+
+    /** As {@link #setSecurityFeature}, for a setting. A null or empty value removes the entry. */
+    public void setSecuritySetting(String key, String value) {
+        synchronized (this) {
+            boolean changed;
+            if (value == null || value.isEmpty()) {
+                changed = config.securitySettings != null && config.securitySettings.remove(key) != null;
+            } else {
+                if (config.securitySettings == null) config.securitySettings = new HashMap<>();
+                changed = !value.equals(config.securitySettings.put(key, value));
+            }
+            if (changed) {
+                scheduleWriteLocked(true);
+            }
         }
     }
 
