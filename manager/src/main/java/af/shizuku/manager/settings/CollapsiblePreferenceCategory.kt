@@ -105,32 +105,47 @@ class CollapsiblePreferenceCategory
                         af.shizuku.manager.utils.IconStyleHelper
                             .current()
                     if (style == af.shizuku.manager.utils.IconStyleHelper.Style.TWO_TONE) {
+                        // Follow the user's icon colour mode (uniform / per-icon hues / none) so
+                        // headers match the rows and Home instead of always being primary-blue.
+                        val (accentBg, accentFg) =
+                            af.shizuku.manager.utils.IconStyleHelper.twoToneColors(
+                                ctx,
+                                af.shizuku.manager.utils.IconStyleHelper
+                                    .currentColorMode(),
+                                key,
+                            )
                         val bgColor =
                             if (activeCount > 0 && collapsible) {
-                                com.google.android.material.color.MaterialColors.getColor(
-                                    ctx,
-                                    com.google.android.material.R.attr.colorPrimaryContainer,
-                                    0xFFE8DEF8.toInt(),
-                                )
+                                accentBg
                             } else {
-                                com.google.android.material.color.MaterialColors.getColor(
-                                    ctx,
-                                    com.google.android.material.R.attr.colorSurfaceContainerHigh,
-                                    0xFF2A2D34.toInt(),
+                                // Nothing on: a neutral grey tile. surfaceContainerHigh matched the card
+                                // on dark/AMOLED, so the backing vanished and the icon looked bare.
+                                val onSurface =
+                                    com.google.android.material.color.MaterialColors.getColor(
+                                        ctx,
+                                        com.google.android.material.R.attr.colorOnSurface,
+                                        android.graphics.Color.WHITE,
+                                    )
+                                val cardBg =
+                                    com.google.android.material.color.MaterialColors.getColor(
+                                        ctx,
+                                        com.google.android.material.R.attr.colorSurfaceContainerHigh,
+                                        0xFF2A2D34.toInt(),
+                                    )
+                                androidx.core.graphics.ColorUtils.compositeColors(
+                                    androidx.core.graphics.ColorUtils
+                                        .setAlphaComponent(onSurface, 0x24),
+                                    cardBg,
                                 )
                             }
                         val fgColor =
                             if (activeCount > 0 && collapsible) {
-                                com.google.android.material.color.MaterialColors.getColor(
-                                    ctx,
-                                    com.google.android.material.R.attr.colorOnPrimaryContainer,
-                                    0xFF21005D.toInt(),
-                                )
+                                accentFg
                             } else {
                                 com.google.android.material.color.MaterialColors.getColor(
                                     ctx,
-                                    androidx.appcompat.R.attr.colorPrimary,
-                                    0xFF4285F4.toInt(),
+                                    com.google.android.material.R.attr.colorOnSurfaceVariant,
+                                    android.graphics.Color.GRAY,
                                 )
                             }
                         val pill =
@@ -201,12 +216,9 @@ class CollapsiblePreferenceCategory
                     summaryView.background = chipBg
                     summaryView.setPadding(padH, padV, padH, padV)
                     summaryView.setTextColor(chipTextColor)
+                    // Always "x / y on" so a one-switch group reads like its siblings.
                     summaryView.text =
-                        if (totalSwitches > 1) {
-                            ctx.getString(R.string.settings_category_active_count, activeCount, totalSwitches)
-                        } else {
-                            ctx.getString(R.string.settings_category_active_single, activeCount)
-                        }
+                        ctx.getString(R.string.settings_category_active_count, activeCount, totalSwitches)
                     summaryView.visibility = android.view.View.VISIBLE
                 }
             }
@@ -296,6 +308,8 @@ class CollapsiblePreferenceCategory
             if (changed) updateChildren()
         }
 
+        fun isChildUnavailable(key: String): Boolean = unavailableChildKeys.contains(key)
+
         private fun updateChildren() {
             for (i in 0 until preferenceCount) applyAvailability(getPreference(i))
         }
@@ -346,6 +360,24 @@ class CollapsiblePreferenceCategory
                 preferenceManager?.sharedPreferences?.unregisterOnSharedPreferenceChangeListener(childChangeListener)
                 prefListenerRegistered = false
             }
+        }
+
+        /** Opens the section for the layout editor without remembering it, so leaving edit mode restores the user's choice. */
+        fun expandForEditing() {
+            if (!expanded) {
+                expanded = true
+                updateChildren()
+                notifyChanged()
+            }
+        }
+
+        /** A layout's starting state for this section; anything the user already chose by tapping it wins. */
+        fun applyDefaultExpanded(open: Boolean) {
+            if (!collapsible || expanded == open) return
+            if (shouldPersist() && preferenceManager?.sharedPreferences?.contains(key) == true) return
+            expanded = open
+            updateChildren()
+            notifyChanged()
         }
 
         fun expand() {
