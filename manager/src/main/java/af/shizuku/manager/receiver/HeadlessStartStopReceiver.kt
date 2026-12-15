@@ -52,6 +52,10 @@ class HeadlessStartStopReceiver : BroadcastReceiver() {
                 }
                 when (ShizukuStateMachine.update()) {
                     ShizukuStateMachine.State.RUNNING -> {
+                        if (intent.getBooleanExtra(EXTRA_FORCE, false) && AdbAuthWait.isUnanswered()) {
+                            HeadlessLogger.i("Start", "Forced: clearing the unanswered authorisation marker from the running state")
+                            AdbAuthWait.clearUnanswered()
+                        }
                         HeadlessLogger.i("Start", "Already running")
                         setResult(1, "ALREADY_RUNNING", null)
                         return
