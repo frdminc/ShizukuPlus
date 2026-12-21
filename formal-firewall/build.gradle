@@ -1,0 +1,23 @@
+plugins {
+    id "java-library"
+    id "org.dafny.dafny" version "0.2.0"
+}
+
+java {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+}
+
+dafny {
+    dafnyVersion = "4.11.0"
+}
+
+dependencies {
+    api "org.dafny:DafnyRuntime:4.11.0"
+    testImplementation "junit:junit:4.13.2"
+    testImplementation "org.json:json:20240303"
+}
+
+tasks.named("test") {
+    useJUnit()
+}

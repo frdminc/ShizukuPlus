@@ -38,6 +38,10 @@ dependencyResolutionManagement {
 }
 
 include ":server", ":starter", ":shell", ":manager", ":common", ":database", ":compat", ":dhizuku-compat", ":app-process"
+// Opt-in Dafny firewall oracle. Generated code stays out of the APK.
+if (gradle.startParameter.projectProperties["shizuku.fv"] == "true") {
+    include ":formal-firewall"
+}
 include ":core:ui"
 project(":core:ui").projectDir = file("core/ui")
 
