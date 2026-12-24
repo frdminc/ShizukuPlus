@@ -233,3 +233,11 @@
 -repackageclasses af.shizuku.r8
 -keepattributes SourceFile,LineNumberTable
 -renamesourcefileattribute SourceFile
+
+# Dafny firewall oracle kernel (SHIP 2026-12-24, djbclark-ade#1910 item D): the
+# compiled kernel ships in the APK but nothing in the app calls it yet, so R8
+# would strip it as unreferenced. Keep the kernel and the Dafny runtime types it
+# touches; generated .dfy sources are never packaged.
+-keep class af.shizuku.formal.** { *; }
+-keep class dafny.** { *; }
+-dontwarn dafny.**

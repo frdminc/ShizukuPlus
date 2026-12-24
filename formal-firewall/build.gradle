@@ -1,15 +1,25 @@
 plugins {
     id "java-library"
-    id "org.dafny.dafny" version "0.2.0"
+    // The Dafny toolchain and regeneration of the checked-in generated sources are
+    // opt-in via -Pshizuku.fv=true. Normal builds compile the checked-in
+    // FirewallKernel.java directly, so every host can build the kernel into the APK
+    // (operator SHIP pick 2026-12-24, djbclark-ade#1910 item D).
+    if (findProperty("shizuku.fv") == "true") {
+        id "org.dafny.dafny" version "0.2.0"
+    }
 }
 
 java {
-    sourceCompatibility = JavaVersion.VERSION_21
-    targetCompatibility = JavaVersion.VERSION_21
+    // major 52 (Java 8): matches the verified DafnyRuntime classfile gate and dexes
+    // cleanly at --min-api 24.
+    sourceCompatibility = JavaVersion.VERSION_8
+    targetCompatibility = JavaVersion.VERSION_8
 }
 
-dafny {
-    dafnyVersion = "4.11.0"
+if (findProperty("shizuku.fv") == "true") {
+    dafny {
+        dafnyVersion = "4.11.0"
+    }
 }
 
 dependencies {
