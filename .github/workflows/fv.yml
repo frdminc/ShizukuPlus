@@ -58,7 +58,7 @@ jobs:
 
       - name: Upload generated Dafny sources
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e88bffcdeef21e377f57edcbcc1b # v4
+        uses: actions/upload-artifact@v4
         with:
           name: generated-dafny-sources
           path: generated-dafny.tgz
