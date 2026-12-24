@@ -14,10 +14,15 @@ java {
 }
 
 if (findProperty("shizuku.fv") == "true") {
+    // The plugin generates from BinderFirewall.dfy and compiles its own output.
     apply plugin: "org.dafny.dafny"
     dafny {
         dafnyVersion = "4.11.0"
     }
+} else {
+    // Plain builds compile the checked-in Dafny output. fv.yml fails when it
+    // drifts from the .dfy source.
+    sourceSets.main.java.srcDir "src/generated/java"
 }
 
 dependencies {

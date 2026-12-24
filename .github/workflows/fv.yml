@@ -44,22 +44,8 @@ jobs:
         run: |
           ./gradlew -Pshizuku.fv=true :formal-firewall:verifyDafny :formal-firewall:test :manager:testShizukuplusDebugUnitTest --tests af.shizuku.manager.automation.BinderFirewallOracleTest
 
-      # SHIP item D: the checked-in kernel must compile on plain builds too, so the
-      # COMPLETE generated set is collected and committed once per integration.
-      - name: Collect generated Dafny sources
-        if: always()
+      - name: Checked-in kernel matches the Dafny output
+        if: ${{ !cancelled() }}
         run: |
-          set -euo pipefail
-          mkdir -p /tmp/gen
-          find formal-firewall/build -type f -name '*.java' -print0 \
-            | xargs -0 -r cp --parents --target-directory=/tmp/gen
-          tar -czf generated-dafny.tgz -C /tmp/gen .
-          tar -tzf generated-dafny.tgz | head -50
-
-      - name: Upload generated Dafny sources
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: generated-dafny-sources
-          path: generated-dafny.tgz
-          if-no-files-found: error
+          diff -ru formal-firewall/src/generated/java/BinderFirewall \
+            formal-firewall/build/generated/sources/fromDafny/java/main-java/BinderFirewall
