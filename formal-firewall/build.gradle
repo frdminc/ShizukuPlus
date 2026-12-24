@@ -1,12 +1,9 @@
 plugins {
     id "java-library"
-    // The Dafny toolchain and regeneration of the checked-in generated sources are
-    // opt-in via -Pshizuku.fv=true. Normal builds compile the checked-in
-    // FirewallKernel.java directly, so every host can build the kernel into the APK
-    // (operator SHIP pick 2026-12-24, djbclark-ade#1910 item D).
-    if (findProperty("shizuku.fv") == "true") {
-        id "org.dafny.dafny" version "0.2.0"
-    }
+    // Resolved but not applied: normal builds compile the checked-in generated
+    // sources with no Dafny toolchain; -Pshizuku.fv=true applies the plugin for
+    // regeneration (operator SHIP pick 2026-12-24, djbclark-ade#1910 item D).
+    id "org.dafny.dafny" version "0.2.0" apply false
 }
 
 java {
@@ -17,6 +14,7 @@ java {
 }
 
 if (findProperty("shizuku.fv") == "true") {
+    apply plugin: "org.dafny.dafny"
     dafny {
         dafnyVersion = "4.11.0"
     }
