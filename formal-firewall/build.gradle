@@ -1,0 +1,36 @@
+plugins {
+    id "java-library"
+    // Resolved but not applied: normal builds compile the checked-in generated
+    // sources with no Dafny toolchain; -Pshizuku.fv=true applies the plugin for
+    // regeneration (operator SHIP pick 2026-12-24, djbclark-ade#1910 item D).
+    id "org.dafny.dafny" version "0.2.0" apply false
+}
+
+java {
+    // major 52 (Java 8): matches the verified DafnyRuntime classfile gate and dexes
+    // cleanly at --min-api 24.
+    sourceCompatibility = JavaVersion.VERSION_1_8
+    targetCompatibility = JavaVersion.VERSION_1_8
+}
+
+if (findProperty("shizuku.fv") == "true") {
+    // The plugin generates from BinderFirewall.dfy and compiles its own output.
+    apply plugin: "org.dafny.dafny"
+    dafny {
+        dafnyVersion = "4.11.0"
+    }
+} else {
+    // Plain builds compile the checked-in Dafny output. fv.yml fails when it
+    // drifts from the .dfy source.
+    sourceSets.main.java.srcDir "src/generated/java"
+}
+
+dependencies {
+    api "org.dafny:DafnyRuntime:4.11.0"
+    testImplementation "junit:junit:4.13.2"
+    testImplementation "org.json:json:20240303"
+}
+
+tasks.named("test") {
+    useJUnit()
+}

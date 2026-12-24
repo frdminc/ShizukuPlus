@@ -329,6 +329,9 @@ dependencies {
     testImplementation libs.mavericks.testing
     testImplementation libs.androidx.test.core
     testImplementation "junit:junit:4.13.2"
+    // The compiled kernel ships in the release APK (SHIP 2026-12-24, djbclark-ade#1910
+    // item D); DafnyRuntime arrives via the module's api dependency, for tests too.
+    implementation project(":formal-firewall")
     // Runs the JUnit 4 (Robolectric) tests under useJUnitPlatform(); without it Gradle skips them.
     testRuntimeOnly libs.junit.vintage.engine
     androidTestImplementation "androidx.test.ext:junit:1.2.1"
@@ -349,6 +352,14 @@ android {
         }
         // Robolectric tests load the app's resources and manifest.
         unitTests.includeAndroidResources = true
+    }
+}
+
+// The Dafny oracle test imports the generated kernel, which is on the test
+// classpath only with -Pshizuku.fv=true.
+tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
+    if (name.endsWith("UnitTestKotlin") && findProperty("shizuku.fv") != "true") {
+        exclude("**/BinderFirewallOracleTest.kt")
     }
 }
 
