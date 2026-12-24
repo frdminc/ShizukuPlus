@@ -9,8 +9,8 @@ plugins {
 java {
     // major 52 (Java 8): matches the verified DafnyRuntime classfile gate and dexes
     // cleanly at --min-api 24.
-    sourceCompatibility = JavaVersion.VERSION_8
-    targetCompatibility = JavaVersion.VERSION_8
+    sourceCompatibility = JavaVersion.VERSION_1_8
+    targetCompatibility = JavaVersion.VERSION_1_8
 }
 
 if (findProperty("shizuku.fv") == "true") {
