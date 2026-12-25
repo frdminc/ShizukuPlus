@@ -1,10 +1,12 @@
 # Android checks on the frdminc fork
 
-PRs targeting `master` or `fleet` keep the existing GitHub path filters. To test a local commit independently, run `scripts/github-ci-run HEAD` from a checkout containing that commit. The command prints the GitHub status SHA and publishes an immutable `ci/run/integration-…` branch. Use `--dry-run` to inspect the proposed ref. Older source trees get a synthetic child containing the current fork CI and security workflow files. The source commit and submodule revisions stay in that child's history. Managed release-candidate and legacy portability branches retain their own jobs.
+PRs targeting `master` or `fleet` run PR Check; `lint-and-build` is skipped when only documentation changed. To test a local commit independently, run `scripts/github-ci-run HEAD` from a checkout containing that commit. The command prints the GitHub status SHA and publishes an immutable `ci/run/integration-…` branch. Use `--dry-run` to inspect the proposed ref. Older source trees get a synthetic child containing the current fork CI and security workflow files. The source commit and submodule revisions stay in that child's history. Managed release-candidate and legacy portability branches retain their own jobs.
 
-GitHub Actions runs the Android checks. Read the `lint-and-build` job on a PR, or the `checks` job on a published `ci/run/` branch. The signing and release workflows also run on GitHub.
+GitHub Actions runs the Android checks, and `master` requires `lint-and-build`. Read the `lint-and-build` job on a PR, or the `checks` job on a published `ci/run/` branch. The signing and release workflows also run on GitHub.
 
 ## Run a check by hand
+
+A manual run does not satisfy the required check on a PR. Push to the PR or re-run its own PR Check for that.
 
 For a reviewed PR, look up its current test merge SHA and base. The PR must be mergeable. Use the base branch and both SHAs from the same response.
 

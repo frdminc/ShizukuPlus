@@ -15,12 +15,8 @@ on:
     branches:
       - master
       - fleet
-    paths-ignore:
-      - '**.md'
-      - 'docs/**'
-      - '.github/ISSUE_TEMPLATE/**'
-      - '.github/pull_request_template.md'
-      - 'LICENSE*'
+    # No paths-ignore: lint-and-build is a required check, and a run that never
+    # starts would leave the PR waiting forever. The changes job skips it instead.
 
 # Read-only token by default; a job that needs more asks for it itself.
 permissions:
@@ -32,7 +28,38 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read
+    outputs:
+      code: ${{ steps.detect.outputs.code }}
+    steps:
+      # A skipped lint-and-build satisfies the required check, so answer
+      # code=false only when every changed path is documentation.
+      - name: Detect code changes
+        id: detect
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          COUNT: ${{ github.event.pull_request.changed_files }}
+        run: |
+          docs='(\.md$|^docs/|^\.github/ISSUE_TEMPLATE/|^\.github/pull_request_template\.md$|^LICENSE[^/]*$)'
+          code=true
+          # The files API stops at 3000 entries; larger PRs are always built.
+          if [[ -n "$PR" && "$COUNT" -le 3000 ]]; then
+            files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" \
+              --jq '.[] | .filename, (.previous_filename // empty)')
+            if [[ -n "$files" ]] && ! grep -qvE "$docs" <<<"$files"; then code=false; fi
+          fi
+          echo "code=$code" >>"$GITHUB_OUTPUT"
+
   lint-and-build:
+    needs: changes
+    # Runs unless the changes job positively said documentation only.
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     env:
       BASE_SHA: ${{ github.event.pull_request.base.sha || inputs.base_sha }}
     runs-on: ubuntu-latest
