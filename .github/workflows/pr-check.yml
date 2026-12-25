@@ -1,5 +1,4 @@
 name: PR Check
-run-name: hyades-pr ${{ github.event.pull_request.number || 'manual' }} ${{ github.event.pull_request.base.sha || inputs.base_sha }} ${{ github.event.pull_request.head.sha || 'manual' }} ${{ inputs.source_sha || github.sha }}
 
 on:
   workflow_dispatch:
@@ -34,12 +33,6 @@ concurrency:
 
 jobs:
   lint-and-build:
-    # Preserve the PR event receipt for the off-host relay without allocating a runner.
-    if: >-
-      github.event_name == 'workflow_dispatch' ||
-      github.repository != 'frdminc/ShizukuPlus' ||
-      github.event.pull_request.head.repo.full_name != 'frdminc/ShizukuPlus' ||
-      vars.SHIZUKUPLUS_HYADES_ANDROID != 'true'
     env:
       BASE_SHA: ${{ github.event.pull_request.base.sha || inputs.base_sha }}
     runs-on: ubuntu-latest
