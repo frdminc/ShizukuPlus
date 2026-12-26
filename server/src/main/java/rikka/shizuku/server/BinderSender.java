@@ -20,7 +20,6 @@ import java.util.List;
 import kotlin.collections.ArraysKt;
 import rikka.hidden.compat.ActivityManagerApis;
 import rikka.hidden.compat.PackageManagerApis;
-import rikka.hidden.compat.UserManagerApis;
 import af.shizuku.common.compat.Android17Compat;
 import af.shizuku.common.compat.InstalledPackagesCompat;
 import rikka.hidden.compat.adapter.ProcessObserverAdapter;
@@ -42,6 +41,20 @@ public class BinderSender {
     private static class ProcessObserver extends ProcessObserverAdapter {
 
         private static final List<Integer> PID_LIST = new ArrayList<>();
+
+        // A method added to IProcessObserver in a newer Android has no override here and throws
+        // AbstractMethodError, which used to take the whole server down (Rikka#2800).
+        @Override
+        public boolean onTransact(int code, android.os.Parcel data, android.os.Parcel reply, int flags) throws RemoteException {
+            try {
+                return super.onTransact(code, data, reply, flags);
+            } catch (RemoteException e) {
+                throw e;
+            } catch (Throwable t) {
+                LOGGER.w(t, "ProcessObserver transaction %d failed", code);
+                return true;
+            }
+        }
 
         @Override
         public void onForegroundActivitiesChanged(int pid, int uid, boolean foregroundActivities) throws RemoteException {
@@ -272,7 +285,7 @@ public class BinderSender {
      */
     private static void catchUpAlreadyRunningClients() {
         try {
-            for (int userId : UserManagerApis.getUserIdsNoThrow()) {
+            for (int userId : UserListCompat.getUserIdsNoThrow()) {
                 // dev.rikka.hidden:compat's getPackageProcessState() only queries AMS for userId 0
                 // on API < 26 (Build.VERSION_CODES.O); for any other user on those versions it
                 // unconditionally returns PROCESS_STATE_TOP, which always passes the liveness check

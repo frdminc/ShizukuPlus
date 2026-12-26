@@ -19,19 +19,14 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
-    <!-- Android 16+ Local Network Protection: on Android 17 (enforced) the mDNS discovery of the
-         wireless-debugging service and the loopback socket ADB pairing/connect use are gated
-         behind these, so without them the service can't be found/started and nothing works (#317).
-         ACCESS_LOCAL_NETWORK / USE_LOOPBACK_INTERFACE are API 36 and this module compiles against
-         SDK 35, but they're plain strings in the manifest and older OSes ignore unknown permissions. -->
-    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
+    <!-- ACCESS_LOCAL_NETWORK is added only by the target-37 manifest overlay. Android grants
+         network access implicitly to apps targeting 36 and lower; declaring it there disables
+         that compatibility behavior. -->
     <uses-permission android:name="android.permission.USE_LOOPBACK_INTERFACE" />
     <uses-permission
         android:name="android.permission.NEARBY_WIFI_DEVICES"
         android:usesPermissionFlags="neverForLocation"
         tools:targetApi="33" />
-    <!-- Runtime-requested only when the user taps "Trust this network" (#518); needed to read the SSID. -->
-    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
@@ -555,6 +550,8 @@
             android:exported="true">
             <intent-filter>
                 <action android:name="${applicationId}.START" />
+                <!-- The stock action, for clients that target this package with what they send to Shizuku -->
+                <action android:name="moe.shizuku.privileged.api.START" />
             </intent-filter>
         </receiver>
 
@@ -572,6 +569,8 @@
             android:exported="true">
             <intent-filter>
                 <action android:name="${applicationId}.STOP" />
+                <!-- The stock action, for clients that target this package with what they send to Shizuku -->
+                <action android:name="moe.shizuku.privileged.api.STOP" />
             </intent-filter>
         </receiver>
 
@@ -584,6 +583,15 @@
             android:noHistory="true"
             android:taskAffinity=""
             android:theme="@android:style/Theme.NoDisplay" />
+
+        <!-- Raises Android's local-network prompt for a start that is waiting on it. Translucent,
+             not NoDisplay: the prompt needs the activity to stay resumed. -->
+        <activity
+            android:name=".adb.LocalNetworkConsentActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
         <receiver
             android:name=".receiver.NotifAttemptReceiver"

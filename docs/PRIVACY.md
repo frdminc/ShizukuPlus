@@ -45,7 +45,7 @@ Shizuku+ has five ways to carry settings over:
 | **Plain export** | No | No |
 | **Android Backup / device transfer** | By Android | No |
 | **Reinstall copy** (used by in-app updates) | No | No |
-| **Sync with the other Shizuku+ app** (only when both Shizuku+ and the Drop-In are installed) | No, but it never leaves the device | Yes |
+| **Sync with the other Shizuku+ app** (only when both Shizuku+ and the Drop-In are installed) | No, but it never leaves the device | No |
 
 The encrypted export can only be restored on the same install. After a reinstall or clearing app data, use a plain export.
 
@@ -54,12 +54,15 @@ The sync between Shizuku+ and the Drop-In goes straight from one app to the othe
 A backup with no Watchdog setting in it restores the Watchdog as off.
 
 ### Never backed up, in any form
-- **Which apps you allowed.** Each app asks again the first time it needs Shizuku+.
+- **Per-app access decisions.** A settings restore does not grant access to an app. An app that already has a per-app or Android permission grant, or qualifies under a [client signer policy](managed-signer-policy.md), can get access without another prompt.
+- **Client signing certificates you trust.** [Enrolling a signer](enroll-app-signer.md) saves its public SHA-256 certificate fingerprint in the manager's [private no-backup storage](../manager/src/main/java/af/shizuku/manager/settings/RuntimeSignerPolicy.kt) for that Android profile. A settings import keeps the profile's existing enrollments. Exports, Android backup and device transfer, the reinstall copy, and sync with the other manager do not carry them. On a fresh install or in a new profile, enroll the certificates you want to trust there. A managed build may also trust certificates specified by its distributor in the APK.
 - **Shizuku+'s ADB key** (the one your device trusts for USB debugging). Holding it would give anyone an authorized ADB shell. After a restore you approve the "Allow USB debugging" prompt once.
 - **Per-device consent:** crash reporting and the accessibility service. You're asked again on each device.
 - **Runtime state:** caches, update-check times, one-time migration flags, the server's auth token.
 
-The full list is `EXCLUDED_KEYS` in [`SettingsBackupManager.kt`](../manager/src/main/java/af/shizuku/manager/utils/SettingsBackupManager.kt). `SECRET_KEYS` in the same file is the list that stays out of everything except the encrypted export.
+Clearing the manager's app data removes its saved enrollments. A running server can still apply the last list it received until the manager synchronizes a replacement or the server restarts. To withdraw a profile's enrollment, remove the certificate while connected and confirm synchronization. A separate app permission or a signer trusted by the managed build can still allow access. See [Client signer policies](managed-signer-policy.md).
+
+For settings stored as preferences, see `EXCLUDED_KEYS` in [`SettingsBackupManager.kt`](../manager/src/main/java/af/shizuku/manager/utils/SettingsBackupManager.kt). `SECRET_KEYS` in the same file is the list that stays out of everything except the encrypted export.
 
 ### Restored, but held off until you confirm
 Settings that widen what Shizuku+ or other apps can do aren't switched on by a restore on their own (the sync between Shizuku+ and the Drop-In is the exception, see above). After restoring, the app lists any the backup had on and asks before turning them on. These include:
@@ -79,7 +82,7 @@ Only the settings file goes to Android Backup ([`ShizukuBackupAgent.kt`](../mana
 An app you allow gets Shizuku's usual access: it can run shell commands as the ADB shell user, or as root in root mode. Only allow apps you trust. On top of that, Shizuku+ adds its own APIs, and the risky ones are **off for other apps by default**. To bring them back, unlock Developer options by tapping the version 7 times in Settings → About:
 
 - **Other apps' private data** (`/data/data`, Android/data, Android/obb, temp-debug backups, app data restore). Turn on **Developer options → Unrestricted app data access** for backup tools like Neo Backup or SD Maid.
-- **Personal data and device control** (SMS, contacts, call log, location, clipboard, notifications, screenshots, input injection, logcat, heap dumps, reboot, reading other apps' content providers). Turn on **Developer options → Personal data & device control**.
+- **Personal data and device control** (SMS, contacts, call log, precise location, phone identifiers such as IMEI and phone number, clipboard, notifications, screenshots, input injection, logcat, heap dumps, reboot, reading other apps' content providers). Turn on **Developer options → Personal data & device control**.
 
 Both ask you to confirm, apply to every allowed app, and stop working the moment you turn them off. Per-app API scopes (in the app's details under Authorized apps) can restrict a single app further.
 
