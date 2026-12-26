@@ -329,6 +329,8 @@ dependencies {
     testImplementation libs.mavericks.testing
     testImplementation libs.androidx.test.core
     testImplementation "junit:junit:4.13.2"
+    // Real org.json so the layout codec runs in plain JVM tests (the android.jar one is a stub).
+    testImplementation "org.json:json:20260719"
     // The compiled kernel ships in the release APK (SHIP 2026-12-24, djbclark-ade#1910
     // item D); DafnyRuntime arrives via the module's api dependency, for tests too.
     implementation project(":formal-firewall")
