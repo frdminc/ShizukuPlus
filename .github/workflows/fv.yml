@@ -4,6 +4,16 @@ name: fv
 on:
   push:
     branches: [formal-verify-56]
+  pull_request:
+    branches: [master, fleet]
+    paths:
+      - '.github/workflows/fv.yml'
+      - 'formal-firewall/**'
+      - 'manager/build.gradle'
+      - 'manager/proguard-rules.pro'
+      - 'manager/src/test/java/af/shizuku/manager/automation/BinderFirewallOracleTest.kt'
+      - 'manager/src/main/**/automation/**'
+      - 'settings.gradle'
   workflow_dispatch:
 
 permissions:
