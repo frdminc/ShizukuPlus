@@ -11,7 +11,6 @@ import java.util.Map;
 
 import af.shizuku.starter.ServiceStarter;
 import af.shizuku.common.compat.Android17Compat;
-import rikka.hidden.compat.UserManagerApis;
 import af.shizuku.common.util.UserHandleCompat;
 
 public class ShizukuUserServiceManager extends UserServiceManager {
@@ -19,20 +18,33 @@ public class ShizukuUserServiceManager extends UserServiceManager {
     private final Map<UserServiceRecord, ApkChangedListener> apkChangedListeners = new ArrayMap<>();
 
     private final java.util.function.IntPredicate shellScopeDisabled;
+    private final Object scopeLock;
 
     /** @param shellScopeDisabled whether the calling uid has "shell" or any tool scope turned off. */
     public ShizukuUserServiceManager(java.util.function.IntPredicate shellScopeDisabled) {
+        this(shellScopeDisabled, new Object());
+    }
+
+    /**
+     * @param shellScopeDisabled whether the calling uid has "shell" or any tool scope turned off.
+     * @param scopeLock lock shared with {@link ShizukuService#setPlusSetting} so a scope disable
+     *     and {@link #addUserService} cannot race.
+     */
+    public ShizukuUserServiceManager(java.util.function.IntPredicate shellScopeDisabled, Object scopeLock) {
         super();
         this.shellScopeDisabled = shellScopeDisabled;
+        this.scopeLock = scopeLock != null ? scopeLock : new Object();
     }
 
     @Override
     public int addUserService(moe.shizuku.server.IShizukuServiceConnection conn, android.os.Bundle options, int callingApiVersion) {
         int callingUid = android.os.Binder.getCallingUid();
-        if (shellScopeDisabled.test(callingUid)) {
-            throw new SecurityException("Permission denied: an API scope is off for this app in Shizuku+, so it can't start a user service");
+        synchronized (scopeLock) {
+            if (shellScopeDisabled.test(callingUid)) {
+                throw new SecurityException("Permission denied: an API scope is off for this app in Shizuku+, so it can't start a user service");
+            }
+            return super.addUserService(conn, options, callingApiVersion);
         }
-        return super.addUserService(conn, options, callingApiVersion);
     }
 
     @Override
@@ -68,7 +80,7 @@ public class ShizukuUserServiceManager extends UserServiceManager {
             public void onApkChanged() {
                 String newSourceDir = null;
 
-                for (int userId : UserManagerApis.getUserIdsNoThrow()) {
+                for (int userId : UserListCompat.getUserIdsNoThrow()) {
                     PackageInfo pi = Android17Compat.getPackageInfo(packageName, 0, userId);
                     if (pi != null && pi.applicationInfo != null && pi.applicationInfo.sourceDir != null) {
                         newSourceDir = pi.applicationInfo.sourceDir;
