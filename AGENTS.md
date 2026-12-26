@@ -19,8 +19,10 @@ the same rules. Jules has its own setup notes in [`JULES.md`](JULES.md).
    Debug builds skip Sentry symbol upload and are fine for fast iteration.
 3. **Do not edit `key.jks`, `signing.properties`, or files matching
    `secrets*`** — they are signing material.
-4. **CI is GitHub Actions**, single workflow at `.github/workflows/app.yml`.
-   Inspect it before assuming how a build works.
+4. **CI is GitHub Actions**: PR validation runs in `.github/workflows/pr-check.yml`
+   (required `lint-and-build` check on `master`, skipped for docs-only PRs) and
+   release builds run in `.github/workflows/app.yml` (see `docs/android-ci.md`).
+   Inspect the relevant workflow before assuming how a build works.
 5. **Use `scripts/dev/*`** for common commands instead of re-deriving from
    `build.gradle` each session.
 
