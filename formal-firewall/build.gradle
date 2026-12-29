@@ -1,9 +1,18 @@
+// Even an unapplied plugins-block declaration resolves the plugin on ordinary builds.
+buildscript {
+    if (project.findProperty("shizuku.fv") == "true") {
+        repositories {
+            gradlePluginPortal()
+            mavenCentral()
+        }
+        dependencies {
+            classpath "org.dafny.dafny:org.dafny.dafny.gradle.plugin:0.2.0"
+        }
+    }
+}
+
 plugins {
     id "java-library"
-    // Resolved but not applied: normal builds compile the checked-in generated
-    // sources with no Dafny toolchain; -Pshizuku.fv=true applies the plugin for
-    // regeneration (operator SHIP pick 2026-12-24, djbclark-ade#1910 item D).
-    id "org.dafny.dafny" version "0.2.0" apply false
 }
 
 java {
